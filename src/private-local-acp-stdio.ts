@@ -1,5 +1,5 @@
 import * as acp from "@agentclientprotocol/sdk";
-import type { ShiitakeEventSourceConstructor } from "@fungi.computer/shiitake/client";
+import type { SessionEventSourceConstructor } from "@fungi.computer/session-wire";
 import * as Schema from "effect/Schema";
 import {
   createShiitakeAcpAgent,
@@ -16,7 +16,7 @@ export type LocalAcpStdioOptions = Readonly<{
   serviceDirectory?: string;
   invocationRoot?: string;
   databasePath?: string;
-  eventSource?: ShiitakeEventSourceConstructor;
+  eventSource?: SessionEventSourceConstructor;
   manager?: PrivateLocalServiceManager;
   input?: ReadableStream<Uint8Array>;
   output?: WritableStream<Uint8Array>;

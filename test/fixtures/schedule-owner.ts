@@ -74,6 +74,7 @@ export const openScheduleRuntime: OpenLocalServiceRuntime = async (options) => {
     agentId: basename(dirname(databasePath)),
     name: "Retained Agent",
     getSession: host.agent.session,
+    capabilities: host.agent.capabilities,
     listSessions: host.agent.listSessions,
     createSession: host.agent.createSession,
     deleteSession: host.agent.deleteSession,

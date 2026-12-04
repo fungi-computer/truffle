@@ -1,4 +1,4 @@
-import type { AgentExtensionControls } from "@fungi.computer/shiitake";
+import type { AgentExtensionControls } from "@fungi.computer/session-wire";
 
 /** Reject every extension call in fixtures that exercise only local ownership. */
 export const unusedExtensions: AgentExtensionControls = {

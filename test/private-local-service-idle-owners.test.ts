@@ -1,3 +1,4 @@
+import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
 import { defineIdFamily } from "@fungi.computer/cairn";
-import type { ShiitakeSession } from "@fungi.computer/shiitake";
+import type { Session } from "@fungi.computer/session-wire";
 
 import {
   createLocalServiceOwners,
@@ -19,7 +20,7 @@ import {
   fauxProvider,
 } from "@earendil-works/pi-ai/providers/faux";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
 import { loopContract } from "@fungi.computer/shiitake-extensions/loop";
 import { openPrivateModels } from "../src/local-models.js";
 import { createPrivateCredentialStore } from "../src/private-file-credential-store.js";
@@ -123,7 +124,8 @@ async function project(count: number) {
       name: "idle fixture",
       getSession: (sessionId) =>
         // SAFETY: These owner tests observe only the Session address.
-        ({ address: `session:${sessionId}` }) as ShiitakeSession,
+        ({ address: `session:${sessionId}` }) as Session,
+      capabilities: fixtureCapabilities,
       listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
       createSession: () => Promise.resolve("main"),
       deleteSession: () => Promise.resolve(false),

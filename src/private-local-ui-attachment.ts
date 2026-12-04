@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Json } from "@fungi.computer/shiitake/extensions";
+import { type Json } from "@fungi.computer/session-wire/extensions";
 import { z } from "zod";
 
 export const localUiAttachmentLifetimeSchema = z.enum(["watch", "connection"]);

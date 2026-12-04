@@ -42,10 +42,10 @@ import { nativePackageStartupError } from "./private-local-native-install-error.
 export { readInstalledLocalClientBuildId } from "./private-local-client-version.js";
 export { privateLocalServiceVersion } from "./private-local-service-discovery.js";
 import {
-  createShiitakeClient,
+  createSessionClient,
   parseSessionSnapshot,
-} from "@fungi.computer/shiitake/client";
-import type { ShiitakeEventSourceConstructor } from "@fungi.computer/shiitake/client";
+} from "@fungi.computer/session-wire";
+import type { SessionEventSourceConstructor } from "@fungi.computer/session-wire";
 import {
   acquireServiceLock,
   assertNoUntrackedServiceOwner,
@@ -210,7 +210,7 @@ export function createPrivateLocalServiceManager(
     /** Selected host home, independent of an explicit service directory. */
     home?: string;
     directory?: string;
-    eventSource?: ShiitakeEventSourceConstructor;
+    eventSource?: SessionEventSourceConstructor;
     executable?: string;
     /** Test/client override; production captures the invoking client's PATH. */
     executionPath?: string;
@@ -584,7 +584,7 @@ export function createPrivateLocalServiceManager(
       },
       { preconnect: transport.preconnect },
     );
-    const Source: ShiitakeEventSourceConstructor =
+    const Source: SessionEventSourceConstructor =
       options.eventSource ?? EventSource;
     class ReroutedEventSource extends Source {
       constructor(url: string) {
@@ -597,7 +597,7 @@ export function createPrivateLocalServiceManager(
         });
       }
     }
-    const client = createShiitakeClient({
+    const client = createSessionClient({
       baseUrl: firstBase,
       fetch: reroutedFetch,
       eventSource: ReroutedEventSource,
@@ -837,7 +837,7 @@ export function createPrivateLocalServiceManager(
         ),
       );
       const baseUrl = `${service.baseUrl}/service/${service.serviceId}${decoded.selected.routePath}`;
-      const client = createShiitakeClient({
+      const client = createSessionClient({
         baseUrl,
         eventSource: options.eventSource ?? EventSource,
       });

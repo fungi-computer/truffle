@@ -1,3 +1,4 @@
+import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
 import {
   copyFile,
   mkdir,
@@ -25,7 +26,7 @@ import {
   createLocalServiceOwners,
   LocalAgentSelectionAmbiguous,
 } from "../src/private-local-service-owner.js";
-import type { ShiitakeSession } from "@fungi.computer/shiitake";
+import type { Session } from "@fungi.computer/session-wire";
 import { createPrivateSqliteOwner } from "../src/private-sqlite-owner.js";
 import {
   projectPrivateLocalSessionDiscovery,
@@ -400,6 +401,7 @@ describe("Local startup selection", () => {
       return Promise.resolve({
         databasePath,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("fresh-session"),
         deleteSession: () => Promise.resolve(false),
@@ -410,8 +412,7 @@ describe("Local startup selection", () => {
         ...fixtureModelControls,
         ...fixtureMailControls,
         // SAFETY: This selection test observes only the address; no Session methods are called.
-        getSession: (id: string) =>
-          ({ address: `session:${id}` }) as ShiitakeSession,
+        getSession: (id: string) => ({ address: `session:${id}` }) as Session,
         close: () => Promise.resolve(),
       });
     });

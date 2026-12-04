@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { parseDelegationReceipt } from "@fungi.computer/shiitake/client";
+import { parseDelegationReceipt } from "@fungi.computer/session-wire";
 import type {
   Accepted,
   AbortCommand,
@@ -12,9 +12,9 @@ import type {
   OperatorCommand,
   PromptCommand,
   SessionCommand,
-  ShiitakeSession,
+  Session,
   TitleCommand,
-} from "@fungi.computer/shiitake";
+} from "@fungi.computer/session-wire";
 import { logEvent } from "./log-event.js";
 import { modeWithinCeiling } from "./private-local-permission-mode.js";
 import { resolveAgentFolder } from "./private-local-sandbox-policy.js";
@@ -42,7 +42,7 @@ import {
   type AgentControlAnswerOutput,
   type AgentControlEscalateOutput,
 } from "@fungi.computer/shiitake/agent-control";
-import type { Json } from "@fungi.computer/shiitake/extensions";
+import { type Json } from "@fungi.computer/session-wire/extensions";
 import {
   localExtensions,
   LocalExtensionError,
@@ -59,7 +59,7 @@ import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
 import * as Schema from "effect/Schema";
 import { selectionSchema } from "./private-local-service-discovery.js";
-import { createShiitakeHttpRoutes } from "@fungi.computer/shiitake/http";
+import { createSessionHttpRoutes } from "@fungi.computer/session-wire/http";
 import { questionContract } from "@fungi.computer/shiitake-extensions/question";
 import { goalContract } from "@fungi.computer/shiitake-extensions/goal";
 import {
@@ -93,10 +93,8 @@ import {
   machineAgentRequestSchema,
   machineDirectorySchema,
 } from "@fungi.computer/seam/machine-link-protocol";
-import {
-  commandSettlementSchema,
-  settlementReadableBy,
-} from "@fungi.computer/shiitake/fleet";
+import { settlementReadableBy } from "@fungi.computer/shiitake/fleet";
+import { commandSettlementSchema } from "@fungi.computer/session-wire/client-wire";
 import { BirdDogMailSchema } from "@fungi.computer/bird-dog/effect";
 import { controlAgentScheduleWithContent } from "@fungi.computer/shiitake-extensions/schedules/client";
 import {
@@ -119,6 +117,7 @@ export type LocalServiceRuntime = Pick<
   | "sandboxStatus"
   | "pendingDelegation"
   | "assertModelReady"
+  | "capabilities"
   | "listSessions"
   | "createSession"
   | "deleteSession"
@@ -572,7 +571,7 @@ export function createLocalServiceOwners(
   const openedByStore = new Map<string, Promise<LocalServiceOwner>>();
   const routesByRuntime = new WeakMap<
     LocalServiceRuntime,
-    ReturnType<typeof createShiitakeHttpRoutes>
+    ReturnType<typeof createSessionHttpRoutes>
   >();
   let sweeping: Promise<void> | undefined;
   const sweepTimer = setInterval(() => {
@@ -696,7 +695,7 @@ export function createLocalServiceOwners(
     owner: LocalServiceRuntime,
     sessionId: string,
     attachment?: LocalUiAttachment,
-  ): ShiitakeSession {
+  ): Session {
     const session = owner.getSession(sessionId, attachment);
     function command(input: PromptCommand | CompactCommand): Promise<Accepted>;
     function command(input: CancelCommand): Promise<CancelResult>;
@@ -751,12 +750,13 @@ export function createLocalServiceOwners(
     attachment?: LocalUiAttachment,
   ) {
     const createRoutes = () =>
-      createShiitakeHttpRoutes(
+      createSessionHttpRoutes(
         (id) => gatedSession(owner, id, attachment),
         owner.listSessions,
         (requestId) => admitted(owner, () => owner.createSession(requestId)),
         owner.deleteSession,
         () => owner.extensions,
+        () => owner.capabilities(),
       );
     if (attachment !== undefined) return createRoutes();
     let routes = routesByRuntime.get(owner);
@@ -1821,6 +1821,7 @@ export function createLocalServiceOwners(
           agent: {
             // Work starts only through an admission that finds the Agent in use.
             session: (sessionId) => gatedSession(owner, sessionId),
+            capabilities: owner.capabilities,
             listSessions: owner.listSessions,
             createSession: (requestId) =>
               admitted(owner, () => owner.createSession(requestId)),

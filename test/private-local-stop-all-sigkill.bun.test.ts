@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "bun:test";
 import { sleep, spawn } from "bun";
-import { bindAgentExtension } from "@fungi.computer/shiitake/client";
+import { bindAgentExtension } from "@fungi.computer/session-wire";
 import { almanacContract } from "@fungi.computer/shiitake-extensions/almanac";
 import {
   readServiceRecord,

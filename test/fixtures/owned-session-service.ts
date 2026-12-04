@@ -57,6 +57,7 @@ await runPrivateLocalService(await serviceDirectory(directory), async () => {
     databasePath,
     agentId: "stop-agent",
     getSession: agent.session,
+    capabilities: agent.capabilities,
     listSessions: agent.listSessions,
     createSession: agent.createSession,
     deleteSession: agent.deleteSession,

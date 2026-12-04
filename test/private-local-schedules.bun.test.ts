@@ -7,7 +7,7 @@ import { sleep } from "bun";
 import {
   bindAgentExtension,
   bindSessionExtension,
-} from "@fungi.computer/shiitake/client";
+} from "@fungi.computer/session-wire";
 import { almanacContract } from "@fungi.computer/shiitake-extensions/almanac";
 import {
   loopContract,

@@ -1,8 +1,5 @@
 import { z } from "zod";
-import type {
-  ShiitakeSession,
-  SessionSnapshot,
-} from "@fungi.computer/shiitake";
+import type { Session, SessionSnapshot } from "@fungi.computer/session-wire";
 import type { PrivateLocalRuntimeHost } from "../src/private-local-runtime-host.js";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -39,7 +36,7 @@ function fakeSession(label: string) {
     progress: null,
     label,
   };
-  const session: ShiitakeSession = {
+  const session: Session = {
     address: "fixture://" + label,
     readSettlement: () =>
       Promise.reject(new Error("settlement is unused in this routing proof")),
@@ -76,6 +73,15 @@ function fakeSession(label: string) {
 
 function owner(name: string, closed: string[]): PrivateLocalRuntimeHost {
   const fixture: PrivateLocalRuntimeHost = {
+    capabilities: () =>
+      Promise.resolve({
+        deleteSession: true,
+        branch: true,
+        fork: true,
+        title: true,
+        modelPreference: true,
+        extensions: true,
+      }),
     presentApproval: () =>
       Promise.reject(
         new Error("approval binding is unused in this routing proof"),

@@ -9,7 +9,7 @@ import {
   controlAgentScheduleWithContent,
   readAgentSchedulePage,
 } from "@fungi.computer/shiitake-extensions/schedules/client";
-import type { ShiitakeAgent } from "@fungi.computer/shiitake";
+import type { SessionAgent } from "@fungi.computer/session-wire";
 import { logEvent } from "./log-event.js";
 
 /** Private service ingress, never a Team/member or machine-link request. */
@@ -44,7 +44,7 @@ export async function readLocalSchedulePage(
     agentId: string,
     signal: AbortSignal,
   ) => Promise<{
-    owner: Pick<ShiitakeAgent, "extensions">;
+    owner: Pick<SessionAgent, "extensions">;
     release: () => void;
   }>,
   input: z.output<typeof localScheduleListInputSchema>,
@@ -99,7 +99,7 @@ export async function readLocalSchedulePage(
  */
 export async function pauseAgentSchedules(
   agentId: string,
-  owner: Pick<ShiitakeAgent, "extensions">,
+  owner: Pick<SessionAgent, "extensions">,
   signal: AbortSignal,
 ) {
   const paused: {

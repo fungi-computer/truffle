@@ -1,5 +1,44 @@
 # @fungi.computer/truffle
 
+## 0.23.0
+
+### Minor Changes
+
+- Changes since 0.22.30:
+
+  - fix(models): release anthropic streams at message_stop
+  - fix(session-wire): remove shiitake wire re-exports
+  - fix(cli): keep computer start compatible with strict hubs
+  - feat(session-wire): extract the neutral session transport
+  - fix(spore): clarify computer input validation and fit terminal help
+  - fix(spore): preserve computer creation refusal causes
+  - feat(spore): create computers with environment files and setup
+  - fix(streams): release reader locks when cancellation rejects
+  - fix(computer): prioritize restarts and opt in to stop reasons
+  - fix(computer): preserve json stop causes through queued starts
+  - feat(computer): stop the largest scratch writer under pool pressure
+  - fix(local): release a model stream socket when the reader stops early
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.33.0
+  - @fungi.computer/graft@0.3.0
+  - @fungi.computer/nacre@0.11.0
+  - @fungi.computer/session-wire@0.0.1
+  - @fungi.computer/shiitake-extensions@0.17.0
+  - @fungi.computer/shiitake@0.25.0
+  - @fungi.computer/zookeeper@0.1.0
+  - @fungi.computer/knapsack@0.4.46
+  - @fungi.computer/mycelium@0.5.15
+  - @fungi.computer/veil@0.12.1
+
 ## 0.22.30
 
 ### Patch Changes

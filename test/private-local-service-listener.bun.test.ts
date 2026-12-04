@@ -1,3 +1,4 @@
+import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
 import { logEvent } from "../src/log-event.js";
 import assert from "node:assert/strict";
 import {
@@ -15,8 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
 import { sleep, spawn } from "bun";
-import type { ShiitakeSession } from "@fungi.computer/shiitake";
-import type { SessionSnapshot } from "@fungi.computer/shiitake";
+import type { Session } from "@fungi.computer/session-wire";
+import type { SessionSnapshot } from "@fungi.computer/session-wire";
 
 import {
   handshake,
@@ -556,6 +557,7 @@ it.each([
         databasePath: selectedDatabasePath,
         agentId: "restart-agent",
         getSession: agent.session,
+        capabilities: agent.capabilities,
         listSessions: agent.listSessions,
         createSession: agent.createSession,
         deleteSession: agent.deleteSession,
@@ -836,6 +838,7 @@ describe("private Local service listener", () => {
           getSession: () => {
             throw new Error("Unexpected Session access");
           },
+          capabilities: fixtureCapabilities,
           listSessions: () =>
             Promise.resolve({ sessions: [], next: undefined }),
           createSession: () => Promise.resolve("main"),
@@ -932,7 +935,7 @@ describe("private Local service listener", () => {
     const fixtureSession = {
       address: "session:main",
       read: () => Promise.resolve(fixtureSnapshot),
-    } as ShiitakeSession;
+    } as Session;
     let modelLists = 0;
     const models = [
       {
@@ -951,6 +954,7 @@ describe("private Local service listener", () => {
         return Promise.resolve({
           databasePath: join(root, "agent.sqlite"),
           agentId: "listener-agent",
+          capabilities: fixtureCapabilities,
           listSessions: () =>
             Promise.resolve({ sessions: [], next: undefined }),
           createSession: () => Promise.resolve("fresh-session"),
@@ -970,10 +974,10 @@ describe("private Local service listener", () => {
                     ...fixtureSnapshot,
                     sessionId,
                   }),
-              } as ShiitakeSession;
+              } as Session;
             }
             // SAFETY: Other fixture sessions are used only for identity.
-            return { address: `session:${sessionId}` } as ShiitakeSession;
+            return { address: `session:${sessionId}` } as Session;
           },
           name: "fake-agent",
           bindSessionPath: (sessionId, path) => {
@@ -1213,8 +1217,7 @@ describe("private Local service listener", () => {
 it("keeps the native quiet observation and pending command connected until owner release", async () => {
   const { openPrivateLocalBunServer } =
     await import("../src/private-bun-shiitake-host.js");
-  const { createShiitakeClient } =
-    await import("@fungi.computer/shiitake/client");
+  const { createSessionClient } = await import("@fungi.computer/session-wire");
   const release = Promise.withResolvers<undefined>();
   const commandStarted = Promise.withResolvers<undefined>();
   let commands = 0;
@@ -1249,7 +1252,7 @@ it("keeps the native quiet observation and pending command connected until owner
       { headers: { "Content-Type": "text/event-stream" } },
     );
   });
-  const client = createShiitakeClient({ baseUrl: server.baseUrl });
+  const client = createSessionClient({ baseUrl: server.baseUrl });
   try {
     const observation = await fetch(`${server.baseUrl}/events`);
     assert.ok(observation.body);

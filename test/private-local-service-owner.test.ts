@@ -1,3 +1,4 @@
+import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
 import { describe, expect, it, vi } from "vitest";
 import { LocalExtensionError } from "../src/local-extensions.js";
 import {
@@ -13,11 +14,11 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ShiitakeAgent, ShiitakeSession } from "@fungi.computer/shiitake";
-import type {
-  ExtensionCommandCallerV0,
-  Json,
-} from "@fungi.computer/shiitake/extensions";
+import type { SessionAgent, Session } from "@fungi.computer/session-wire";
+import {
+  type ExtensionCommandCallerV0,
+  type Json,
+} from "@fungi.computer/session-wire/extensions";
 
 import type { LocalAgentControlDirectory } from "../src/private-local-agent-control.js";
 
@@ -166,6 +167,7 @@ describe("persistent Local service owners", () => {
         databasePath,
         agentId,
         name: agentId,
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
@@ -189,7 +191,7 @@ describe("persistent Local service owners", () => {
           const unusedSessionOperation = (): never => {
             throw new Error("This answer-routing fixture operation is unused");
           };
-          const session: ShiitakeSession = {
+          const session: Session = {
             address: `session:${sessionId}`,
             command: unusedSessionOperation,
             withdraw: unusedSessionOperation,
@@ -389,6 +391,7 @@ describe("persistent Local service owners", () => {
       return Promise.resolve({
         databasePath: options.databasePath ?? databasePath,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
@@ -398,7 +401,7 @@ describe("persistent Local service owners", () => {
         ...fixtureMailControls,
         getSession: (sessionId: string) =>
           // SAFETY: This fixture observes only the Session address.
-          ({ address: `session:${sessionId}` }) as ShiitakeSession,
+          ({ address: `session:${sessionId}` }) as Session,
         name: "fake-agent",
         bindSessionPath: () => true,
         close: () => Promise.reject(closeFailure),
@@ -455,6 +458,7 @@ describe("persistent Local service owners", () => {
       return Promise.resolve({
         databasePath,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("fresh"),
         deleteSession: () => Promise.resolve(false),
@@ -464,7 +468,7 @@ describe("persistent Local service owners", () => {
         ...fixtureMailControls,
         getSession: (sessionId: string) =>
           // SAFETY: This fixture observes only the Session address.
-          ({ address: `session:${sessionId}` }) as ShiitakeSession,
+          ({ address: `session:${sessionId}` }) as Session,
         name: "fake-agent",
         bindSessionPath: (sessionId: string, path: string) => {
           const previous = paths.get(sessionId);
@@ -533,6 +537,7 @@ describe("persistent Local service owners", () => {
       return Promise.resolve({
         databasePath: options.databasePath ?? creator,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
@@ -544,7 +549,7 @@ describe("persistent Local service owners", () => {
         ...fixtureMailControls,
         getSession: (sessionId: string) =>
           // SAFETY: This fixture observes only Session identity.
-          ({ address: `session:${sessionId}` }) as ShiitakeSession,
+          ({ address: `session:${sessionId}` }) as Session,
         close: () => Promise.resolve(),
       });
     });
@@ -583,12 +588,13 @@ describe("persistent Local service owners", () => {
           databasePath: string;
           agentId: string;
           name: string;
-          getSession: (sessionId: string) => ShiitakeSession;
+          getSession: (sessionId: string) => Session;
           bindSessionPath: (sessionId: string, path: string) => boolean;
-          listSessions: ShiitakeAgent["listSessions"];
-          createSession: ShiitakeAgent["createSession"];
-          deleteSession: ShiitakeAgent["deleteSession"];
-          extensions: ShiitakeAgent["extensions"];
+          capabilities: SessionAgent["capabilities"];
+          listSessions: SessionAgent["listSessions"];
+          createSession: SessionAgent["createSession"];
+          deleteSession: SessionAgent["deleteSession"];
+          extensions: SessionAgent["extensions"];
           effectiveModel: typeof fixtureEffectiveModel;
           close: () => Promise<void>;
         }
@@ -605,6 +611,7 @@ describe("persistent Local service owners", () => {
     opening.resolve({
       databasePath: "/tmp/service-agent.sqlite",
       agentId: "service-agent",
+      capabilities: fixtureCapabilities,
       listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
       createSession: () => Promise.resolve("fresh-session"),
       deleteSession: () => Promise.resolve(false),
@@ -616,7 +623,7 @@ describe("persistent Local service owners", () => {
       ...fixtureMailControls,
       getSession: (sessionId) =>
         // SAFETY: This owner fixture only returns Session identity; no Session methods are invoked.
-        ({ address: `session:${sessionId}` }) as ShiitakeSession,
+        ({ address: `session:${sessionId}` }) as Session,
       close: () => {
         closes += 1;
         return Promise.resolve();
@@ -648,6 +655,7 @@ describe("persistent Local service owners", () => {
       return Promise.resolve({
         databasePath: options.databasePath ?? databasePath,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("new-session"),
         deleteSession: () => Promise.resolve(false),
@@ -659,7 +667,7 @@ describe("persistent Local service owners", () => {
         ...fixtureMailControls,
         getSession: (sessionId: string) =>
           // SAFETY: The fixture observes only Session identity, never Session methods.
-          ({ address: `session:${sessionId}` }) as ShiitakeSession,
+          ({ address: `session:${sessionId}` }) as Session,
         close: () => Promise.resolve(),
       });
     });
@@ -749,6 +757,7 @@ describe("persistent Local service owners", () => {
       return Promise.resolve({
         databasePath,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("fresh-session"),
         deleteSession: () => Promise.resolve(false),
@@ -760,7 +769,7 @@ describe("persistent Local service owners", () => {
         ...fixtureMailControls,
         getSession: (sessionId: string) =>
           // SAFETY: This owner fixture only returns Session identity; no Session methods are invoked.
-          ({ address: `session:${sessionId}` }) as ShiitakeSession,
+          ({ address: `session:${sessionId}` }) as Session,
         close: () => Promise.resolve(),
       });
     });
@@ -789,12 +798,13 @@ describe("persistent Local service owners", () => {
           databasePath: string;
           agentId: string;
           name: string;
-          getSession: (sessionId: string) => ShiitakeSession;
+          getSession: (sessionId: string) => Session;
           bindSessionPath: (sessionId: string, path: string) => boolean;
-          listSessions: ShiitakeAgent["listSessions"];
-          createSession: ShiitakeAgent["createSession"];
-          deleteSession: ShiitakeAgent["deleteSession"];
-          extensions: ShiitakeAgent["extensions"];
+          capabilities: SessionAgent["capabilities"];
+          listSessions: SessionAgent["listSessions"];
+          createSession: SessionAgent["createSession"];
+          deleteSession: SessionAgent["deleteSession"];
+          extensions: SessionAgent["extensions"];
           effectiveModel: typeof fixtureEffectiveModel;
           close: () => Promise<void>;
         }
@@ -816,6 +826,7 @@ describe("persistent Local service owners", () => {
     opening.resolve({
       databasePath,
       agentId: "fixture-agent",
+      capabilities: fixtureCapabilities,
       listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
       createSession: () => Promise.resolve("fresh-session"),
       deleteSession: () => Promise.resolve(false),
@@ -827,7 +838,7 @@ describe("persistent Local service owners", () => {
       ...fixtureMailControls,
       getSession: (sessionId) =>
         // SAFETY: This owner fixture only returns Session identity; no Session methods are invoked.
-        ({ address: `session:${sessionId}` }) as ShiitakeSession,
+        ({ address: `session:${sessionId}` }) as Session,
       close: () => Promise.resolve(),
     });
 
@@ -847,6 +858,7 @@ describe("persistent Local service owners", () => {
       return Promise.resolve({
         databasePath,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("fresh-session"),
         deleteSession: () => Promise.resolve(false),
@@ -858,7 +870,7 @@ describe("persistent Local service owners", () => {
         ...fixtureMailControls,
         getSession: (sessionId: string) =>
           // SAFETY: This owner fixture only returns Session identity; no Session methods are invoked.
-          ({ address: `session:${sessionId}` }) as ShiitakeSession,
+          ({ address: `session:${sessionId}` }) as Session,
         close: () => Promise.resolve(),
       });
     });
@@ -885,6 +897,7 @@ describe("persistent Local service owners", () => {
       return Promise.resolve({
         databasePath,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () =>
           Promise.resolve(`owner-session-${String(++creations)}`),
@@ -897,7 +910,7 @@ describe("persistent Local service owners", () => {
         ...fixtureMailControls,
         getSession: (sessionId: string) =>
           // SAFETY: This owner fixture only returns Session identity; no Session methods are invoked.
-          ({ address: `session:${sessionId}` }) as ShiitakeSession,
+          ({ address: `session:${sessionId}` }) as Session,
         close: () => Promise.resolve(),
       });
     });
@@ -979,6 +992,7 @@ describe("persistent Local service owners", () => {
       return {
         databasePath,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
@@ -990,7 +1004,7 @@ describe("persistent Local service owners", () => {
         ...fixtureMailControls,
         getSession: (sessionId: string) =>
           // SAFETY: This fixture observes only Session identity.
-          ({ address: `session:${sessionId}` }) as ShiitakeSession,
+          ({ address: `session:${sessionId}` }) as Session,
         close: () => Promise.resolve(),
       };
     };
@@ -1157,6 +1171,7 @@ it("scopes Agent control to project stores and retains service ownership", async
       getSession: () => {
         throw new Error("Session access is outside this directory test");
       },
+      capabilities: fixtureCapabilities,
       listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
       createSession: () => Promise.resolve("unused"),
       deleteSession: () => Promise.resolve(false),
@@ -1274,6 +1289,7 @@ it.each(["corrupt", "mixed"])(
       return Promise.resolve({
         databasePath,
         agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
         listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
@@ -1285,7 +1301,7 @@ it.each(["corrupt", "mixed"])(
         idle: () => Promise.resolve({ idle: false, wakeAt: null }),
         getSession: (sessionId) =>
           // SAFETY: This fixture observes only the Session address.
-          ({ address: `session:${sessionId}` }) as ShiitakeSession,
+          ({ address: `session:${sessionId}` }) as Session,
         name: "fake-agent",
         bindSessionPath: () => true,
         close: () => {
@@ -1364,7 +1380,7 @@ it("names the incompatible store instead of listing it by id", async () => {
 });
 
 /** A Session that answers only its address; these proofs never read it. */
-function agentControlSession(sessionId: string): ShiitakeSession {
+function agentControlSession(sessionId: string): Session {
   const unused = (): Promise<never> =>
     Promise.reject(new Error("unused in the Agent-control proofs"));
   return {
@@ -1436,6 +1452,7 @@ describe("an Agent creating an Agent", () => {
         return {
           databasePath,
           agentId: "fixture-agent",
+          capabilities: fixtureCapabilities,
           listSessions: () =>
             Promise.resolve({ sessions: [], next: undefined }),
           createSession: () => Promise.resolve("unused"),
@@ -1446,7 +1463,7 @@ describe("an Agent creating an Agent", () => {
           effectiveModel: fixtureEffectiveModel,
           ...fixtureModelControls,
           ...fixtureMailControls,
-          getSession: (sessionId: string): ShiitakeSession =>
+          getSession: (sessionId: string): Session =>
             agentControlSession(sessionId),
           close: () => Promise.resolve(),
         };

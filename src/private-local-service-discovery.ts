@@ -21,7 +21,7 @@ import {
   acquireServiceOwnerLease,
   readServiceLeaseOwner,
 } from "./private-local-service-lease.js";
-import { modelReasoningLevels } from "@fungi.computer/shiitake/model-preference";
+import { reasoningLevels as modelReasoningLevels } from "@fungi.computer/session-wire/model-preference";
 import { archiveRefusalReasons } from "@fungi.computer/shiitake/agent-control";
 import { serviceDiagnosticsStatusSchema } from "./private-local-service-log.js";
 export { sandboxStatusSchema } from "./private-local-sandbox.js";

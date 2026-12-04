@@ -33,11 +33,8 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { Mycelium } from "@fungi.computer/mycelium";
-import {
-  makeHost,
-  Shiitake,
-  type ShiitakeAgent,
-} from "@fungi.computer/shiitake";
+import { makeHost, Shiitake } from "@fungi.computer/shiitake";
+import { type SessionAgent } from "@fungi.computer/session-wire";
 import {
   type AgentControlDirectory,
   waitForAgentSettlement,
@@ -104,6 +101,15 @@ it("binds Local Agent creation to the exact Session that invokes it", async () =
     open: () =>
       Promise.resolve({
         agent: {
+          capabilities: () =>
+            Promise.resolve({
+              deleteSession: true,
+              branch: true,
+              fork: true,
+              title: true,
+              modelPreference: true,
+              extensions: true,
+            }),
           createSession: () => Promise.resolve("session-first"),
           deleteSession: () => Promise.reject(new Error("unused")),
           listSessions: () => Promise.reject(new Error("unused")),
@@ -1561,7 +1567,7 @@ it("joins real Local control and recovers a committed create after its first Ses
     string,
     Readonly<{
       database: DatabaseSync;
-      agent: ShiitakeAgent;
+      agent: SessionAgent;
       control: AgentControlDirectory;
     }>
   >();
@@ -1694,6 +1700,7 @@ it("joins real Local control and recovers a committed create after its first Ses
         databasePath,
         agentId: basename(dirname(databasePath)),
         getSession: (sessionId: string) => agent.session(sessionId),
+        capabilities: () => agent.capabilities(),
         listSessions: (after?: string) => agent.listSessions(after),
         createSession: (requestId: string) => agent.createSession(requestId),
         deleteSession: (sessionId: string) => agent.deleteSession(sessionId),

@@ -1,14 +1,20 @@
+import { correlationKey } from "@fungi.computer/cairn";
 import { setTimeout as delay } from "node:timers/promises";
 import type { FetchLike } from "@modelcontextprotocol/client";
 import { z } from "zod";
 import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
 import {
   callFungiMcpControl,
+  fungiAccountFetch,
   fungiMcpTeamEndpoint,
 } from "./private-fungi-account.js";
 
 const stateSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.enum(["running", "sleeping", "starting"]) }),
+  z.strictObject({ state: z.enum(["running", "starting"]) }),
+  z.strictObject({
+    state: z.literal("sleeping"),
+    reason: z.string().min(1).max(1_024).exactOptional(),
+  }),
   z.strictObject({
     state: z.literal("start_failed"),
     reason: z.string().min(1).max(1_024).exactOptional(),
@@ -18,26 +24,23 @@ const stateSchema = z.discriminatedUnion("state", [
     position: z.number().int().positive(),
   }),
 ]);
+/** A terminal start observation must report its cause instead of polling forever. */
+function throwStartFailure(state: z.output<typeof stateSchema>): void {
+  if (state.state === "start_failed")
+    throw new Error(
+      state.reason === undefined
+        ? "The Computer could not start. Try again."
+        : `The Computer didn't start: ${state.reason}. Try again.`,
+    );
+  if (state.state === "sleeping" && state.reason !== undefined)
+    throw new Error(`The Computer stopped: ${state.reason}`);
+}
+
 const computerSchema = z.looseObject({
   computerId: z.string().min(1).max(256),
   name: z.string().min(1).max(256),
 });
 const sizeSchema = z.enum(["small", "default", "large"]);
-const creationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("created"),
-    requestId: z.string(),
-    computer: z.strictObject({
-      computerId: z.string().min(1).max(256),
-      name: z.string().min(1).max(256),
-      size: sizeSchema,
-    }),
-  }),
-  z.strictObject({
-    kind: z.enum(["uncertain", "denied", "conflict", "invalid"]),
-    requestId: z.string(),
-  }),
-]);
 const stopSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("stopped") }),
   z.strictObject({ kind: z.enum(["denied", "busy", "uncertain"]) }),
@@ -51,12 +54,31 @@ const deletionSchema = z.discriminatedUnion("kind", [
 export type ComputerStop = z.output<typeof stopSchema>;
 export type ComputerDeletion = z.output<typeof deletionSchema>;
 export type ComputerSize = z.output<typeof sizeSchema>;
-type CreationRequest = {
-  name?: string;
-  size?: ComputerSize;
-  requestId?: string;
+export type ComputerCreationInput = {
+  env?:
+    | Record<
+        string,
+        | { secret: false; value: string }
+        | { secret: true; connectionId: string }
+      >
+    | undefined;
+  files?:
+    | { path: string; content: string; encoding?: "utf8" | "base64" }[]
+    | undefined;
+  setupScript?: string | undefined;
+  name?: string | undefined;
+  size?: ComputerSize | undefined;
+  requestId?: string | undefined;
 };
-export type ComputerCreation = z.output<typeof creationSchema>;
+export type ComputerCreation = Readonly<{ requestId: string }> &
+  (
+    | Readonly<{
+        kind: "created";
+        computer: { computerId: string; name: string; size: ComputerSize };
+      }>
+    | Readonly<{ kind: "refused"; message: string }>
+    | Readonly<{ kind: "uncertain" | "denied" | "conflict" | "invalid" }>
+  );
 const pageSchema = z.looseObject({
   computers: z.array(computerSchema).max(100),
   nextOffset: z.number().int().nonnegative().nullable(),
@@ -70,12 +92,11 @@ export type Options = Readonly<{
 
 async function control<T extends z.ZodType>(
   endpoint: URL,
-  operation: "list" | "state" | "start" | "create" | "stop" | "delete",
+  operation: "list" | "state" | "start" | "stop" | "delete",
   input:
     | Readonly<{ computerId: string }>
     | Readonly<{ computerId: string; confirmHandle: string }>
-    | Readonly<{ limit: number; offset: number }>
-    | Readonly<CreationRequest>,
+    | Readonly<{ limit: number; offset: number }>,
   schema: T,
   options: Options,
 ): Promise<z.output<T>> {
@@ -218,18 +239,29 @@ export async function startPrivateTeamComputer(
           ]);
       if (outcome !== undefined) {
         if ("error" in outcome) throw outcome.error;
-        if (outcome.state.state === "running") {
-          options.onState(outcome.state);
+        // Start keeps the established strict input; detailed causes are read
+        // through the state operation, which already negotiates reason support.
+        const state =
+          outcome.state.state === "start_failed" ||
+          outcome.state.state === "sleeping"
+            ? await control(
+                endpoint,
+                "state",
+                { computerId: computer.computerId },
+                stateSchema,
+                { ...options, signal },
+              )
+            : outcome.state;
+        throwStartFailure(state);
+        if (state.state === "running") {
+          options.onState(state);
           return computer;
         }
         // "starting": the host admitted it and still boots it.
-        if (
-          outcome.state.state !== "queued" &&
-          outcome.state.state !== "starting"
-        )
+        if (state.state !== "queued" && state.state !== "starting")
           throw new Error("The Hub did not confirm that the Computer started.");
         watching = true;
-        options.onState(outcome.state);
+        options.onState(state);
         continue;
       }
       const state = await control(
@@ -239,12 +271,7 @@ export async function startPrivateTeamComputer(
         stateSchema,
         { ...options, signal },
       );
-      if (state.state === "start_failed")
-        throw new Error(
-          state.reason === undefined
-            ? "The Computer could not start. Try again."
-            : `The Computer didn't start: ${state.reason}. Try again.`,
-        );
+      throwStartFailure(state);
       options.onState(state);
       if (watching && state.state === "running") return computer;
     }
@@ -279,17 +306,13 @@ export async function describePrivateTeamComputer(
 }
 
 /**
- * Create a Computer. The answer always carries the `requestId` the Hub used:
+ * Create a Computer. The answer always carries the `requestId` minted before dispatch:
  * to settle an uncertain attempt, pass that `requestId` back with the original
- * name and size, and the Hub answers it instead of making a second Computer.
+ * input, and the Hub answers it instead of making a second Computer.
  */
 export async function createPrivateTeamComputer(
   rawEndpoint: string,
-  creation: Readonly<{
-    name?: string | undefined;
-    size?: ComputerSize | undefined;
-    requestId?: string | undefined;
-  }>,
+  creation: Readonly<ComputerCreationInput>,
   input: Options = {},
 ): Promise<ComputerCreation> {
   const options = {
@@ -297,12 +320,101 @@ export async function createPrivateTeamComputer(
     credentialPath:
       input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
   };
-  const { endpoint } = fungiMcpTeamEndpoint(rawEndpoint);
-  const request: CreationRequest = {};
-  if (creation.requestId !== undefined) request.requestId = creation.requestId;
-  if (creation.name !== undefined) request.name = creation.name;
-  if (creation.size !== undefined) request.size = creation.size;
-  return await control(endpoint, "create", request, creationSchema, options);
+  const { endpoint, teamId } = fungiMcpTeamEndpoint(rawEndpoint);
+  const { requestId = correlationKey(), ...body } = creation;
+  const url = new URL(
+    `/api/teams/${encodeURIComponent(teamId)}/computers`,
+    endpoint,
+  );
+  // Creation can upload a MiB and wait for ten minutes of setup. It must not
+  // travel inside MCP executable code or inherit its sandbox deadline.
+  const fetch = fungiAccountFetch(endpoint, {
+    ...options,
+    timeoutMs: 30 * 60 * 1_000,
+  });
+  options.signal?.throwIfAborted();
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-request-id": requestId,
+      },
+      body: JSON.stringify(body),
+      signal: options.signal ?? null,
+    });
+  } catch (cause) {
+    options.signal?.throwIfAborted();
+    if (
+      cause instanceof TypeError ||
+      (cause instanceof Error && cause.name === "TimeoutError")
+    )
+      return { kind: "uncertain", requestId };
+    throw cause;
+  }
+  return computerCreationResponse(response, requestId, options.signal);
+}
+
+async function computerCreationResponse(
+  response: Response,
+  requestId: string,
+  signal: AbortSignal | undefined,
+): Promise<ComputerCreation> {
+  let value: unknown;
+  try {
+    value = await response.json();
+  } catch {
+    signal?.throwIfAborted();
+    value = undefined;
+  }
+  if (response.status === 201) {
+    const result = z
+      .object({ computer: computerSchema.extend({ size: sizeSchema }) })
+      .safeParse(value);
+    if (!result.success) return { kind: "uncertain", requestId };
+    const { computerId, name, size } = result.data.computer;
+    return { kind: "created", requestId, computer: { computerId, name, size } };
+  }
+  const refusal = z
+    .union([
+      z.object({
+        error: z.enum([
+          "computer_environment",
+          "computer_initialization",
+          "funding_required",
+        ]),
+        message: z.string().min(1),
+      }),
+      z
+        .object({ error: z.literal("capacity"), reason: z.string().min(1) })
+        .transform(({ reason }) => ({ message: reason })),
+      z
+        .object({
+          error: z.enum([
+            "Email verification required",
+            "Local authorization requires computer:execute",
+            "Team suspended",
+            "Team authority unavailable",
+            "Teams unavailable",
+          ]),
+        })
+        .transform(({ error }) => ({ message: error })),
+    ])
+    .safeParse(value);
+  if (refusal.success)
+    return { kind: "refused", requestId, message: refusal.data.message };
+  const kind =
+    response.status === 400
+      ? "invalid"
+      : response.status === 401 ||
+          response.status === 403 ||
+          response.status === 404
+        ? "denied"
+        : response.status === 409
+          ? "conflict"
+          : "uncertain";
+  return { kind, requestId };
 }
 
 /** Stop one Computer now; its files are kept. The Hub answers who may. */

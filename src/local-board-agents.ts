@@ -6,7 +6,7 @@ import {
 import type {
   SessionAttention,
   SessionSummaryRow,
-} from "@fungi.computer/shiitake/client";
+} from "@fungi.computer/session-wire";
 import { existsSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import * as Effect from "effect/Effect";

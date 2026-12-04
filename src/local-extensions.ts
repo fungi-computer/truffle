@@ -18,11 +18,14 @@ import { pathToFileURL } from "node:url";
 import { Mycelium } from "@fungi.computer/mycelium";
 import {
   defineExtension,
-  ExtensionId,
-  type ExtensionCapabilityV0,
   type ExtensionGrantV0,
   type RosteredExtensionV0,
 } from "@fungi.computer/shiitake/extensions";
+import {
+  ExtensionId,
+  type ExtensionCapabilityV0,
+} from "@fungi.computer/session-wire/extension-contract";
+
 import type { ApiKeyAuth, OAuthAuth } from "@earendil-works/pi-ai";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";

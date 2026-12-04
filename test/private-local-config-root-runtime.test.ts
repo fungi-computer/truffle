@@ -4,7 +4,7 @@ import {
   fauxProvider,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import type { ShiitakeSession } from "@fungi.computer/shiitake";
+import type { Session } from "@fungi.computer/session-wire";
 import {
   access,
   mkdir,
@@ -39,7 +39,7 @@ async function fixture() {
   return { area, a, b, project };
 }
 
-async function prompt(session: ShiitakeSession, requestId: string) {
+async function prompt(session: Session, requestId: string) {
   const watch = await session.watch();
   try {
     const accepted = await session.send("Run the synthetic HOME probe", {

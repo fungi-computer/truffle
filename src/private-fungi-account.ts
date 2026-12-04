@@ -598,6 +598,7 @@ function ownFungiFetch(
   issuer: string,
   fetchImpl?: FetchLike,
   signal?: AbortSignal,
+  timeoutMs = 30_000,
 ): FetchLike {
   const reachable = fungiMcpReachableFetch(new URL(issuer), fetchImpl);
   return (input, init) => {
@@ -610,7 +611,7 @@ function ownFungiFetch(
       headers,
       redirect: "error",
       signal: AbortSignal.any([
-        AbortSignal.timeout(30_000),
+        AbortSignal.timeout(timeoutMs),
         ...(signal ? [signal] : []),
         ...(init?.signal ? [init.signal] : []),
       ]),
@@ -1827,6 +1828,8 @@ export function fungiAccountFetch(
     credentialPath?: string;
     fetch?: FetchLike;
     signal?: AbortSignal;
+    /** Request deadline; credential refresh keeps its own short deadline. */
+    timeoutMs?: number;
   } = {},
 ): typeof globalThis.fetch {
   const options = {
@@ -1835,7 +1838,12 @@ export function fungiAccountFetch(
       input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
   };
   const issuer = validateEndpoint(rawHub).origin;
-  const transport = ownFungiFetch(issuer, options.fetch, options.signal);
+  const transport = ownFungiFetch(
+    issuer,
+    options.fetch,
+    options.signal,
+    options.timeoutMs,
+  );
   const requestWithRetry = async (
     input: Parameters<typeof globalThis.fetch>[0],
     init?: Parameters<typeof globalThis.fetch>[1],

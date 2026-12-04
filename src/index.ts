@@ -122,6 +122,7 @@ export {
   startPrivateTeamComputer,
   stopPrivateTeamComputer,
   type ComputerCreation,
+  type ComputerCreationInput,
   type ComputerPrices,
   type ComputerSize,
 } from "./private-team-computers.js";

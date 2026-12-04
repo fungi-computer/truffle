@@ -14,7 +14,7 @@ import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createModels } from "@earendil-works/pi-ai";
 import { z } from "zod";
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
 import { loopContract } from "@fungi.computer/shiitake-extensions/loop";
 import {
   fauxAssistantMessage,

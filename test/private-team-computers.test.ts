@@ -1,6 +1,7 @@
 import { privateFungiAccountOAuthProvider } from "../src/private-fungi-account.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
+import { runInNewContext } from "node:vm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +37,7 @@ const endpoint = "https://hub.test/api/teams/team-1/mcp";
 async function withHub(
   run: (options: { credentialPath: string; fetch: FetchLike }) => Promise<void>,
   execute: (code: string) => FakeComputerReply | Promise<FakeComputerReply>,
+  create?: (request: Request) => Response | Promise<Response>,
 ) {
   const root = await mkdtemp(join(tmpdir(), "team-computers-"));
   const credentialPath = join(root, "credentials.json");
@@ -56,10 +58,18 @@ async function withHub(
   });
   const hubFetch: FetchLike = async (input, init) => {
     const request = new Request(input.toString(), init);
-    expect(request.url).toBe(endpoint);
     expect(request.headers.get("Authorization")).toBe(
       "Bearer fixture-team-access",
     );
+    if (
+      request.url === "https://hub.test/api/teams/team-1/computers" &&
+      create !== undefined
+    ) {
+      expect(request.method).toBe("POST");
+      expect(request.redirect).toBe("error");
+      return create(request);
+    }
+    expect(request.url).toBe(endpoint);
     if (request.method !== "POST") return new Response(null, { status: 202 });
     const message = z
       .object({
@@ -207,6 +217,15 @@ it.each([
     },
     "The Computer didn't start: the Computer host refused to start it (HTTP 503). Try again.",
   ],
+  [
+    "stopped under pool pressure",
+    {
+      state: "sleeping",
+      reason:
+        "Scratch pool full: stopped VM vm-prod-1 with 15032385536 bytes allocated",
+    },
+    "The Computer stopped: Scratch pool full: stopped VM vm-prod-1 with 15032385536 bytes allocated",
+  ],
   // A Hub from before failures carried their reason.
   [
     "start_failed without a reason",
@@ -247,6 +266,9 @@ it.each([
             nextOffset: null,
           };
         if (code.includes("computers.start")) {
+          expect(code).toBe(
+            'return await computers.start({"computerId":"a"});',
+          );
           starts++;
           return { state: "queued", position: 1 };
         }
@@ -380,8 +402,8 @@ it("describes one Computer by name or id with its real state and never starts it
   );
 });
 
-it("creates a Computer through the Team control door with one request id and optional name and size", async () => {
-  const codes: string[] = [];
+it("creates through authenticated HTTP with identity minted before dispatch", async () => {
+  const requests: { requestId: string | null; body: unknown }[] = [];
   await withHub(
     async (options) => {
       expect(
@@ -395,30 +417,31 @@ it("creates a Computer through the Team control door with one request id and opt
         requestId: "req-1",
         computer: { computerId: "a", name: "cedar", size: "small" },
       });
-      // Nothing omitted is sent: the Hub names it, picks the default size and
-      // mints the request id.
-      await createPrivateTeamComputer(endpoint, {}, options);
-      expect(codes).toEqual([
-        'return await computers.create({"requestId":"req-1","name":"cedar","size":"small"});',
-        "return await computers.create({});",
+      const result = await createPrivateTeamComputer(endpoint, {}, options);
+      expect(result.requestId).toMatch(/^[a-f0-9-]{36}$/u);
+      expect(requests).toEqual([
+        { requestId: "req-1", body: { name: "cedar", size: "small" } },
+        { requestId: result.requestId, body: {} },
       ]);
-      // A refusal is data, not a throw.
       expect(
         await createPrivateTeamComputer(
           endpoint,
-          { requestId: "req-3" },
+          { requestId: "denied" },
           options,
         ),
-      ).toEqual({ kind: "denied", requestId: "req-3" });
+      ).toEqual({ kind: "denied", requestId: "denied" });
     },
-    (code) => {
-      codes.push(code);
-      if (code.includes("req-3")) return { kind: "denied", requestId: "req-3" };
-      return {
-        kind: "created",
-        requestId: code.includes("req-1") ? "req-1" : "minted-by-hub",
-        computer: { computerId: "a", name: "cedar", size: "small" },
-      };
+    () => {
+      throw new Error("Creation must not use MCP");
+    },
+    async (request) => {
+      const requestId = request.headers.get("x-request-id");
+      requests.push({ requestId, body: await request.json() });
+      if (requestId === "denied") return new Response(null, { status: 403 });
+      return Response.json(
+        { computer: { computerId: "a", name: "cedar", size: "small" } },
+        { status: 201 },
+      );
     },
   );
 });
@@ -523,3 +546,279 @@ it("reads each size's hourly price from the Hub, and nothing from a host without
     () => ({ unitsPerUsd: "lots", hourly: {} }),
   );
 });
+
+it("uploads the full file allowance outside MCP and allows the setup deadline", async () => {
+  const creation = {
+    env: {
+      TOKEN: { secret: true as const, connectionId: "connection_missing" },
+    },
+    files: Array.from({ length: 8 }, (_, i) => ({
+      path: `/workspace/file-${String(i)}`,
+      content: Buffer.alloc(128 * 1024, i).toString("base64"),
+      encoding: "base64" as const,
+    })),
+    setupScript: "sleep 601",
+  };
+  const deadlines = vi.spyOn(AbortSignal, "timeout");
+  try {
+    await withHub(
+      async (options) => {
+        const result = await createPrivateTeamComputer(
+          endpoint,
+          creation,
+          options,
+        );
+        expect(result).toMatchObject({
+          kind: "refused",
+          message: "Vault secret connection_missing: does not exist.",
+        });
+        expect(deadlines).toHaveBeenCalledWith(30 * 60 * 1_000);
+      },
+      () => {
+        throw new Error("Creation must not use MCP");
+      },
+      async (request) => {
+        expect(await request.json()).toEqual(creation);
+        expect(request.headers.get("x-request-id")).toMatch(/^[a-f0-9-]{36}$/u);
+        return Response.json(
+          {
+            error: "computer_environment",
+            message: "Vault secret connection_missing: does not exist.",
+          },
+          { status: 404 },
+        );
+      },
+    );
+  } finally {
+    deadlines.mockRestore();
+  }
+});
+
+it.each(["network", "timeout"])(
+  "retains identity and bytes after %s failure so retry cannot create twice",
+  async (failure) => {
+    const requests: { requestId: string | null; body: unknown }[] = [];
+    const creation = {
+      files: [
+        { path: "/workspace/a", content: "AAE=", encoding: "base64" as const },
+      ],
+      setupScript: "echo ready",
+    };
+    await withHub(
+      async (options) => {
+        const first = await createPrivateTeamComputer(
+          endpoint,
+          creation,
+          options,
+        );
+        expect(first.kind).toBe("uncertain");
+        const retry = await createPrivateTeamComputer(
+          endpoint,
+          { ...creation, requestId: first.requestId },
+          options,
+        );
+        expect(retry).toEqual({
+          kind: "created",
+          requestId: first.requestId,
+          computer: { computerId: "a", name: "cedar", size: "small" },
+        });
+        expect(requests).toHaveLength(2);
+        expect(requests[0]).toEqual(requests[1]);
+      },
+      () => {
+        throw new Error("Creation must not use MCP");
+      },
+      async (request) => {
+        requests.push({
+          requestId: request.headers.get("x-request-id"),
+          body: await request.json(),
+        });
+        if (requests.length === 1) {
+          if (failure === "timeout")
+            throw new DOMException("creation deadline expired", "TimeoutError");
+          throw new TypeError("connection lost after acceptance");
+        }
+        return Response.json(
+          { computer: { computerId: "a", name: "cedar", size: "small" } },
+          { status: 201 },
+        );
+      },
+    );
+  },
+);
+
+it.each([
+  [
+    "computer_environment",
+    "Vault secret connection_denied: caller cannot use this secret.",
+  ],
+  ["computer_initialization", "Setup script exited with status 2."],
+  [
+    "computer_initialization",
+    "Setup outcome is unknown; it will not be rerun.",
+  ],
+])("preserves %s refusal: %s", async (error, message) => {
+  await withHub(
+    async (options) => {
+      expect(
+        await createPrivateTeamComputer(
+          endpoint,
+          { requestId: "request" },
+          options,
+        ),
+      ).toEqual({ kind: "refused", requestId: "request", message });
+    },
+    () => {
+      throw new Error("Creation must not use MCP");
+    },
+    () => Response.json({ error, message }, { status: 409 }),
+  );
+});
+
+it("caller cancellation stops the creation wait without retrying", async () => {
+  const controller = new AbortController();
+  let requests = 0;
+  await withHub(
+    async (options) => {
+      await expect(
+        createPrivateTeamComputer(
+          endpoint,
+          {},
+          { ...options, signal: controller.signal },
+        ),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(requests).toBe(1);
+    },
+    () => {
+      throw new Error("Creation must not use MCP");
+    },
+    () => {
+      requests++;
+      const cause = new DOMException("caller cancelled", "AbortError");
+      controller.abort(cause);
+      throw cause;
+    },
+  );
+});
+
+it.each([
+  {
+    status: 403,
+    body: {
+      error: "funding_required",
+      resource: "computers",
+      message:
+        "Add credit to this Team in Billing to create Agents and Computers.",
+    },
+    message:
+      "Add credit to this Team in Billing to create Agents and Computers.",
+  },
+  {
+    status: 429,
+    body: {
+      error: "capacity",
+      reason: "Stop a running Computer or add a payment method.",
+    },
+    message: "Stop a running Computer or add a payment method.",
+  },
+  {
+    status: 403,
+    body: { error: "Email verification required" },
+    message: "Email verification required",
+  },
+  {
+    status: 403,
+    body: { error: "Local authorization requires computer:execute" },
+    message: "Local authorization requires computer:execute",
+  },
+  { status: 403, body: { error: "Team suspended" }, message: "Team suspended" },
+  {
+    status: 503,
+    body: { error: "Team authority unavailable" },
+    message: "Team authority unavailable",
+  },
+  {
+    status: 503,
+    body: { error: "Teams unavailable" },
+    message: "Teams unavailable",
+  },
+])(
+  "preserves the creation refusal cause at HTTP $status",
+  async ({ status, body, message }) => {
+    await withHub(
+      async (options) => {
+        expect(
+          await createPrivateTeamComputer(
+            endpoint,
+            { requestId: "request" },
+            options,
+          ),
+        ).toEqual({ kind: "refused", requestId: "request", message });
+      },
+      () => {
+        throw new Error("Creation must not use MCP");
+      },
+      () => Response.json(body, { status }),
+    );
+  },
+);
+
+// The Hub at 5ffd4011430bb2ca8a315b79c9249733ee0e48be used this strict
+// input for computers.start. Execute the actual emitted code against it.
+it.each(["running", "start_failed", "sleeping", "request-error"] as const)(
+  "starts once against the previous strict input and handles %s",
+  async (result) => {
+    const previousStartInput = z.strictObject({
+      computerId: z.string().min(1).max(256),
+    });
+    let starts = 0;
+    let stateReads = 0;
+    await withHub(
+      async (options) => {
+        const started = startPrivateTeamComputer(endpoint, "cedar", {
+          ...options,
+          onState: () => undefined,
+        });
+        if (result === "running")
+          expect(await started).toEqual({ computerId: "a", name: "cedar" });
+        else
+          await expect(started).rejects.toThrow(
+            result === "request-error"
+              ? "The Hub did not complete Computer control"
+              : "pool full",
+          );
+        expect(starts).toBe(1);
+        expect(stateReads).toBe(
+          result === "start_failed" || result === "sleeping" ? 1 : 0,
+        );
+      },
+      (code) => {
+        if (code.includes("computers.list"))
+          return {
+            computers: [{ computerId: "a", name: "cedar" }],
+            nextOffset: null,
+          };
+        // SAFETY: this fixture executes our emitted async code; both supplied
+        // operations return the FakeComputerReply shapes defined below.
+        return runInNewContext(`(async () => {\n${code}\n})()`, {
+          computers: {
+            start: (input: unknown) => {
+              starts++;
+              expect(previousStartInput.parse(input)).toEqual({
+                computerId: "a",
+              });
+              if (result === "request-error")
+                throw new Error("start request failed");
+              return { state: result };
+            },
+            state: (input: { computerId: string; reason?: true }) => {
+              expect(input).toEqual({ computerId: "a", reason: true });
+              stateReads++;
+              return { state: result, reason: "pool full" };
+            },
+          },
+        }) as Promise<FakeComputerReply>;
+      },
+    );
+  },
+);

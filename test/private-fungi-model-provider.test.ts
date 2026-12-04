@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createModels } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { fauxModelSource, memoryHost } from "@fungi.computer/shiitake/testing";
-import type { ModelPreference } from "@fungi.computer/shiitake/model-preference";
+import { type ModelPreference } from "@fungi.computer/session-wire/model-preference";
 import { openPrivateModels, listPrivateModels } from "../src/local-models.js";
 import {
   createFungiAccountCredentialStore,

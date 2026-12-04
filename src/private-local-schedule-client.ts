@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import type { z } from "zod";
-import { parseShiitakeError } from "@fungi.computer/shiitake/client";
+import { parseShiitakeError } from "@fungi.computer/session-wire";
 import {
   agentScheduleRowSchema,
   type AgentScheduleRow,

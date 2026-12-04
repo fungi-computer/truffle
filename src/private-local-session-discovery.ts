@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
-import { parseModelPreferenceJson } from "@fungi.computer/shiitake/model-preference";
+import { parseModelPreferenceJson } from "@fungi.computer/session-wire/model-preference";
 import { z } from "zod";
 import { localPermissionModeSchema } from "./private-local-permission-mode.js";
 import {

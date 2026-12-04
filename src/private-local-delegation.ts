@@ -5,8 +5,8 @@ import type {
   CancelResult,
   CommandSettlement,
   DelegationReceipt,
-  VerifiedAgentReply,
-} from "@fungi.computer/shiitake";
+} from "@fungi.computer/session-wire";
+import type { VerifiedAgentReply } from "@fungi.computer/shiitake";
 import type {
   AgentControlDirectory,
   AgentDelegationInput,

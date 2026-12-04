@@ -14,7 +14,7 @@ import {
   messageDelegationReply,
 } from "@fungi.computer/agar/agents";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
-import type { SessionSnapshot } from "@fungi.computer/shiitake";
+import type { SessionSnapshot } from "@fungi.computer/session-wire";
 import { afterEach, expect, it, vi } from "vitest";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

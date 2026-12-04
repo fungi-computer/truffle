@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
 import { goalContract } from "@fungi.computer/shiitake-extensions/goal";
 import { loopContract } from "@fungi.computer/shiitake-extensions/loop";
 import { planContract } from "@fungi.computer/shiitake-extensions/plan";

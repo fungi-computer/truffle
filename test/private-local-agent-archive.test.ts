@@ -1,3 +1,4 @@
+import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
 import {
   access,
   mkdir,
@@ -10,10 +11,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import type {
-  SessionSnapshot,
-  ShiitakeSession,
-} from "@fungi.computer/shiitake";
+import type { SessionSnapshot, Session } from "@fungi.computer/session-wire";
 import { AgentArchiveRefused } from "@fungi.computer/shiitake/agent-control";
 
 import { sessionIds } from "../../../packages/shiitake/src/internal/woodstock/identities.js";
@@ -122,7 +120,7 @@ function snapshot(commandId: string | undefined): SessionSnapshot {
   };
 }
 
-function session(commandId: string | undefined): ShiitakeSession {
+function session(commandId: string | undefined): Session {
   const unused = (): Promise<never> =>
     Promise.reject(new Error("unused in the archive proofs"));
   return {
@@ -186,6 +184,7 @@ async function project() {
       databasePath,
       agentId,
       name: agentId,
+      capabilities: fixtureCapabilities,
       listSessions: () =>
         Promise.resolve({
           sessions: [

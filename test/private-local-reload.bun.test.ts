@@ -6,9 +6,9 @@ import { join, resolve } from "node:path";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createPrivateLocalServiceManager } from "../src/private-local-service.js";
-import type { ShiitakeSession } from "@fungi.computer/shiitake";
+import type { Session } from "@fungi.computer/session-wire";
 
-async function completed(session: ShiitakeSession, count: number) {
+async function completed(session: Session, count: number) {
   for (let attempt = 0; attempt < 500; attempt++) {
     const snapshot = await session.read();
     if (snapshot.terminals.length >= count) {

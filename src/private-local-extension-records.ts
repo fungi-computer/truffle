@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { ExtensionCapabilityV0 } from "@fungi.computer/shiitake/extensions";
+import { type ExtensionCapabilityV0 } from "@fungi.computer/session-wire/extension-contract";
 import { z } from "zod";
 
 /** One vocabulary for installed declarations and the activation reader. */

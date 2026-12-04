@@ -1,5 +1,5 @@
 import type { Api, AuthCheck, Model, Models } from "@earendil-works/pi-ai";
-import type { ModelPreference } from "@fungi.computer/shiitake/model-preference";
+import { type ModelPreference } from "@fungi.computer/session-wire/model-preference";
 import { logEvent } from "./log-event.js";
 
 /** One model offered by a signed-in or configured provider, as a provider/model address. */

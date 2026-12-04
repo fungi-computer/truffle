@@ -56,15 +56,13 @@ import {
 } from "@earendil-works/pi-ai";
 import type { CapabilitySource } from "@fungi.computer/mycelium";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
-import type {
-  Accepted,
-  CommandSettlement,
-  VerifiedAgentReply,
-} from "@fungi.computer/shiitake";
+import type { Accepted, CommandSettlement } from "@fungi.computer/session-wire";
+import type { VerifiedAgentReply } from "@fungi.computer/shiitake";
 import {
   parseModelPreference,
   type ModelPreference,
-} from "@fungi.computer/shiitake/model-preference";
+} from "@fungi.computer/session-wire/model-preference";
+
 import {
   AgentCreateRefused,
   createAgentControlSource,
@@ -87,12 +85,14 @@ import {
   makeHost,
   type ModelSource,
   Shiitake,
-  ShiitakeError,
   type RuntimeHost,
-  type ShiitakeAgent,
-  type ShiitakeSession,
   type ShiitakeOptions,
 } from "@fungi.computer/shiitake";
+import {
+  ShiitakeError,
+  type SessionAgent,
+  type Session,
+} from "@fungi.computer/session-wire";
 import { openPrivateModels } from "./local-models.js";
 import {
   capturePrivateLocalConfigRoot,
@@ -224,7 +224,7 @@ type LocalDatabasePaths = Readonly<{
 }>;
 
 export type LocalResources = Readonly<{
-  agent?: Pick<ShiitakeAgent, "close"> | undefined;
+  agent?: Pick<SessionAgent, "close"> | undefined;
   processes?: Pick<PrivateLocalComputerProcesses, "close"> | undefined;
   sandbox?: Pick<LocalSandboxControls, "close"> | undefined;
   runtime: Omit<NodeRuntimeHost, "scheduleWake">;
@@ -330,12 +330,9 @@ export type PrivateLocalRuntimeHost = Readonly<{
   name: string;
   /** Canonical file path to pass explicitly to a later --db launch. */
   databasePath: string;
-  session: ShiitakeSession;
+  session: Session;
   /** Address a Session through this same Agent and resource owner. */
-  getSession: (
-    sessionId: string,
-    attachment?: LocalUiAttachment,
-  ) => ShiitakeSession;
+  getSession: (sessionId: string, attachment?: LocalUiAttachment) => Session;
   /** A selected Session keeps one client's command PATH while this host is live. */
   bindSessionPath: (sessionId: string, path: string) => boolean;
   /** Resolve this Session's effective model and nonsecret credential source. */
@@ -355,11 +352,12 @@ export type PrivateLocalRuntimeHost = Readonly<{
   setModel: (model: ModelPreference, signal: AbortSignal) => Promise<void>;
   /** Refuse unrunnable creation or send before claiming acceptance. */
   assertModelReady: (sessionId: string, signal: AbortSignal) => Promise<void>;
-  listSessions: ShiitakeAgent["listSessions"];
-  createSession: ShiitakeAgent["createSession"];
-  deleteSession: ShiitakeAgent["deleteSession"];
+  capabilities: SessionAgent["capabilities"];
+  listSessions: SessionAgent["listSessions"];
+  createSession: SessionAgent["createSession"];
+  deleteSession: SessionAgent["deleteSession"];
   /** List, resume and call this Agent's rostered extensions. */
-  extensions: ShiitakeAgent["extensions"];
+  extensions: SessionAgent["extensions"];
   /**
    * Admit mail addressed to this Agent: new work that replies to its sender,
    * or a reply authenticated against work this Agent sent. Anything else is
@@ -2348,9 +2346,9 @@ export async function openPrivateLocalRuntimeHost(
       // Custody is the Agent's: a waiting Agent whose Session is gone is still
       // present, and its host delivers to that Agent's newest Session.
       recipientStatus: async (
-        recipient: import("@fungi.computer/shiitake/extensions").AttentionRecipient,
+        recipient: import("@fungi.computer/session-wire/session-attention").AttentionRecipient,
       ): Promise<
-        import("@fungi.computer/shiitake/extensions").RecipientStatus
+        import("@fungi.computer/session-wire/session-attention").RecipientStatus
       > => {
         const directory = input.agentControl;
         if (directory === undefined) return "unknown";
@@ -2373,7 +2371,7 @@ export async function openPrivateLocalRuntimeHost(
         }
       },
       recipientParent: async (
-        recipient: import("@fungi.computer/shiitake/extensions").AttentionRecipient,
+        recipient: import("@fungi.computer/session-wire/session-attention").AttentionRecipient,
       ) => {
         if (input.agentControl === undefined)
           throw new Error("Recipient parent is unavailable");
@@ -2429,7 +2427,7 @@ export async function openPrivateLocalRuntimeHost(
     const getSession = (
       sessionId: string,
       attachment?: LocalUiAttachment,
-    ): ShiitakeSession => {
+    ): Session => {
       const session = localTools.bindSession(
         sessionId,
         sessionOwner.session(sessionId),
@@ -2496,6 +2494,7 @@ export async function openPrivateLocalRuntimeHost(
           .modelPreference.read();
         return modelSource.effective(preference, signal);
       },
+      capabilities: () => sessionOwner.capabilities(),
       listSessions: (after) => sessionOwner.listSessions(after),
       createSession: (requestId) => sessionOwner.createSession(requestId),
       deleteSession: async (sessionId) => {

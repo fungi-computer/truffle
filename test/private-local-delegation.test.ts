@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
-import type { CommandSettlement } from "@fungi.computer/shiitake";
+import type { CommandSettlement } from "@fungi.computer/session-wire";
 import { createNativeSqliteOwnerFixture } from "../../../packages/shiitake/test/fixtures/native-sqlite-owner.fixture.js";
 import { createPrivateLocalDelegation } from "../src/private-local-delegation.js";
 

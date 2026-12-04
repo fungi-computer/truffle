@@ -17,8 +17,8 @@ import {
   type ApprovalApplyHost,
 } from "@fungi.computer/approvals";
 import { fromNodeSqlite } from "@fungi.computer/watchdog/node-sqlite";
-import { bindSessionExtension } from "@fungi.computer/shiitake/client";
-import type { ShiitakeSession } from "@fungi.computer/shiitake";
+import { bindSessionExtension } from "@fungi.computer/session-wire";
+import type { Session } from "@fungi.computer/session-wire";
 import { openPrivateModels } from "../dist/local-models.js";
 import { createPrivateLocalServiceManager } from "../dist/private-local-service.js";
 import {
@@ -181,8 +181,8 @@ async function withFormService(
 }
 
 async function nextForm(
-  session: ShiitakeSession,
-  watch: Awaited<ReturnType<ShiitakeSession["watch"]>>,
+  session: Session,
+  watch: Awaited<ReturnType<Session["watch"]>>,
 ) {
   const forms = bindSessionExtension(session, mcpFormApprovalContract);
   for await (const frame of watch.changes) {

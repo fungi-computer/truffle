@@ -38,7 +38,7 @@ import type {
   OperatorCommand,
   SessionExtensionSlots,
   TitleCommand,
-} from "@fungi.computer/shiitake";
+} from "@fungi.computer/session-wire";
 import { subagentsContract } from "@fungi.computer/shiitake-extensions/subagents";
 import type { PrivateLocalServiceSelection } from "../src/private-local-service-contract.js";
 

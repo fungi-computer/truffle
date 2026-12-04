@@ -1,8 +1,8 @@
 import { localFailureMetadata, logEvent } from "./log-event.js";
 import type { LocalModelStreamObserver } from "./private-local-service-trace.js";
 import { bodyLimit } from "hono/body-limit";
-import { ShiitakeError } from "@fungi.computer/shiitake";
-import { toShiitakeErrorWire } from "@fungi.computer/shiitake/http";
+import { ShiitakeError } from "@fungi.computer/session-wire";
+import { toShiitakeErrorWire } from "@fungi.computer/session-wire/http";
 import {
   localScheduleControlInputSchema,
   localScheduleListInputSchema,

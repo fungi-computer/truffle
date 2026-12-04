@@ -7,7 +7,7 @@ import {
   type OAuthCredential,
 } from "@earendil-works/pi-ai";
 import { z } from "zod";
-import { ShiitakeError } from "@fungi.computer/shiitake";
+import { ShiitakeError } from "@fungi.computer/session-wire";
 import { inactiveSubscriptionNotice } from "./local-login.js";
 import { readOpenAIPerson } from "./private-openai-claims.js";
 import { anthropicGrantIdentity } from "./subscription-identity.js";

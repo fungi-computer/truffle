@@ -6,7 +6,7 @@ import {
   type Models,
   type ThinkingLevel,
 } from "@earendil-works/pi-ai";
-import { type ModelPreference } from "@fungi.computer/shiitake/model-preference";
+import { type ModelPreference } from "@fungi.computer/session-wire/model-preference";
 import { readPrivateLocalAgentProfile } from "./private-local-session-discovery.js";
 import { defaultLocalModel } from "./private-local-default-model.js";
 

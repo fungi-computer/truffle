@@ -17,7 +17,8 @@ import {
 } from "@earendil-works/pi-ai/providers/faux";
 import { fauxModel } from "@fungi.computer/mule/testing";
 import { createHash } from "node:crypto";
-import { Shiitake, type ShiitakeSession } from "@fungi.computer/shiitake";
+import { Shiitake } from "@fungi.computer/shiitake";
+import { type Session } from "@fungi.computer/session-wire";
 import type { BorrowedCompactionViewV0 } from "@fungi.computer/shiitake/extensions";
 import {
   archiveHandoff,
@@ -71,7 +72,7 @@ async function until<T>(
   }
 }
 
-async function settled(session: ShiitakeSession, commandId: string) {
+async function settled(session: Session, commandId: string) {
   const snapshot = await until(
     () => session.read(),
     ({ terminals }) =>

@@ -283,6 +283,7 @@ test("an owned service keeps status and real turns working after a reported nati
       agentId: "logging-fixture",
       name: "fixture",
       getSession: agent.session,
+      capabilities: agent.capabilities,
       listSessions: agent.listSessions,
       createSession: agent.createSession,
       deleteSession: agent.deleteSession,

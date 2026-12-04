@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 
-import type { Accepted } from "@fungi.computer/shiitake";
+import type { Accepted } from "@fungi.computer/session-wire";
 import type { AgentControlAgent } from "@fungi.computer/shiitake/agent-control";
 import {
   createPrivateLocalAgentControl,

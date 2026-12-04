@@ -8,7 +8,7 @@ import {
   resolveLocalStartupChoice,
 } from "../src/private-local-startup-model.js";
 
-import { ShiitakeError } from "@fungi.computer/shiitake";
+import { ShiitakeError } from "@fungi.computer/session-wire";
 
 import { openPrivateModels } from "../src/local-models.js";
 import {

@@ -4,9 +4,9 @@ import type { PrivateLocalAuthRequest } from "./private-local-auth-rpc.js";
 import type { LocalAuthResult } from "./auth-cli.js";
 import type {
   SessionSnapshot,
-  ShiitakeAgent,
-  ShiitakeSession,
-} from "@fungi.computer/shiitake";
+  SessionAgent,
+  Session,
+} from "@fungi.computer/session-wire";
 import type { PrivateLocalModelChoice } from "./local-models.js";
 import type { PrivateLocalEffectiveModel } from "./private-local-effective-model.js";
 import type { AgentStopAllResult as StopAllResult } from "@fungi.computer/agar/agents";
@@ -78,7 +78,7 @@ export type PrivateLocalArchiveRequest = Readonly<{
 
 export type PrivateLocalSessionInspection = Readonly<{
   diagnostics: ServiceDiagnosticsStatus;
-  session: ShiitakeSession;
+  session: Session;
   snapshot: SessionSnapshot;
   close: () => Promise<void>;
 }>;
@@ -89,8 +89,8 @@ export type PrivateLocalServiceConnection = Readonly<{
   agentId: string;
   databasePath: string;
   sessionId: string;
-  client: ShiitakeAgent;
-  session: ShiitakeSession;
+  client: SessionAgent;
+  session: Session;
   /** Stop this Agent and its made-by descendants without retiring their chats. */
   stopAll: () => Promise<StopAllResult>;
   effectiveModel: (

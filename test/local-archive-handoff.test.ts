@@ -1,10 +1,10 @@
 import { Shiitake } from "@fungi.computer/shiitake";
 import {
   defineExtension,
-  ExtensionId,
   type ExtensionGrantV0,
   type RosteredExtensionV0,
 } from "@fungi.computer/shiitake/extensions";
+import { ExtensionId } from "@fungi.computer/session-wire/extension-contract";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 

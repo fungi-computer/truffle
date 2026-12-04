@@ -9,11 +9,8 @@ import { createPost, definePostRoute } from "@fungi.computer/carrier/post";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { PrivateSqliteDatabase } from "./private-sqlite-owner.js";
-import type {
-  DelegationReceipt,
-  ShiitakeOptions,
-  SqliteOwner,
-} from "@fungi.computer/shiitake";
+import type { DelegationReceipt } from "@fungi.computer/session-wire";
+import type { ShiitakeOptions, SqliteOwner } from "@fungi.computer/shiitake";
 import { messageAuthor } from "@fungi.computer/agar/agents";
 import { z } from "zod";
 

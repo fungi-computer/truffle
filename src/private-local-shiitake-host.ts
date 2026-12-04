@@ -1,10 +1,10 @@
 import { logEvent } from "./log-event.js";
 import { Hono } from "hono";
 import * as Schema from "effect/Schema";
-import { createShiitakeClient } from "@fungi.computer/shiitake/client";
-import { createShiitakeHttpRoutes } from "@fungi.computer/shiitake/http";
-import type { ShiitakeAgent, ShiitakeSession } from "@fungi.computer/shiitake";
-import type { ShiitakeEventSourceConstructor } from "@fungi.computer/shiitake/client";
+import { createSessionClient } from "@fungi.computer/session-wire";
+import { createSessionHttpRoutes } from "@fungi.computer/session-wire/http";
+import type { SessionAgent, Session } from "@fungi.computer/session-wire";
+import type { SessionEventSourceConstructor } from "@fungi.computer/session-wire";
 
 import {
   openPrivateLocalRuntimeHost,
@@ -60,7 +60,7 @@ async function capturePrivateShiitakeCloseFailure(
 
 async function closePrivateShiitakeResources(
   failures: Error[],
-  client: ShiitakeAgent | undefined,
+  client: SessionAgent | undefined,
   server: PrivateLocalShiitakeServer | undefined,
   owner: PrivateLocalRuntimeOwner,
 ): Promise<void> {
@@ -92,8 +92,8 @@ export type PrivateLocalShiitakeHost = Readonly<{
   /** Private loopback origin for another neutral Shiitake client. */
   baseUrl: string;
   /** Client-owned neutral Session; close only releases client watches. */
-  client: ShiitakeAgent;
-  session: ShiitakeSession;
+  client: SessionAgent;
+  session: Session;
   /** Stop the transport before releasing the RuntimeHost and database. */
   close: () => Promise<void>;
 }>;
@@ -103,19 +103,20 @@ export async function openPrivateLocalShiitakeHost(
   input: PrivateLocalRuntimeHostOptions,
   openServer: PrivateLocalShiitakeServerOpener,
   openHost: typeof openPrivateLocalRuntimeHost = openPrivateLocalRuntimeHost,
-  eventSource?: ShiitakeEventSourceConstructor,
+  eventSource?: SessionEventSourceConstructor,
 ): Promise<PrivateLocalShiitakeHost> {
   const owner = await openHost(input);
-  const routes = createShiitakeHttpRoutes(
+  const routes = createSessionHttpRoutes(
     (sessionId) => owner.getSession(sessionId),
     owner.listSessions,
     owner.createSession,
     owner.deleteSession,
     () => owner.extensions,
+    () => owner.capabilities(),
   );
   const fetch = (request: Request) => routes.fetch(request);
   let server: PrivateLocalShiitakeServer | undefined;
-  let client: ShiitakeAgent | undefined;
+  let client: SessionAgent | undefined;
   try {
     server = openServer(fetch);
     const mountedServer = server;
@@ -123,7 +124,7 @@ export async function openPrivateLocalShiitakeHost(
       eventSource === undefined
         ? { baseUrl: mountedServer.baseUrl }
         : { baseUrl: mountedServer.baseUrl, eventSource };
-    const mountedClient = createShiitakeClient(clientOptions);
+    const mountedClient = createSessionClient(clientOptions);
     client = mountedClient;
     let closing: Promise<void> | undefined;
     return Object.freeze({
@@ -252,12 +253,13 @@ export async function openPrivateLocalShiitakeWorkerBatch(
     for (const input of validated) {
       const owner = await openHost(input.owner);
       owners.push({ name: input.name, owner });
-      const routes = createShiitakeHttpRoutes(
+      const routes = createSessionHttpRoutes(
         (sessionId) => owner.getSession(sessionId),
         owner.listSessions,
         owner.createSession,
         owner.deleteSession,
         () => owner.extensions,
+        () => owner.capabilities(),
       );
       const routePath = "/workers/" + input.name;
       app.route(routePath, routes);

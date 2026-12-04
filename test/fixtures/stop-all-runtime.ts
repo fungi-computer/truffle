@@ -87,6 +87,7 @@ export function stopAllRuntime(
           },
         };
       },
+      capabilities: agent.capabilities,
       listSessions: agent.listSessions,
       createSession: agent.createSession,
       deleteSession: agent.deleteSession,

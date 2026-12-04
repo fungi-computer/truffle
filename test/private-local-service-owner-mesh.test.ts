@@ -1,3 +1,4 @@
+import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -6,7 +7,7 @@ import type {
   PostDeliveryResult,
   PostEnvelope,
 } from "@fungi.computer/carrier/post";
-import type { ShiitakeSession } from "@fungi.computer/shiitake";
+import type { Session } from "@fungi.computer/session-wire";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
 import { createLocalMeshLinks } from "../src/private-local-mesh-links.js";
 import { createLocalServiceOwners } from "../src/private-local-service-owner.js";
@@ -96,6 +97,7 @@ it("forwards a mesh Held receipt through the Local service owner's mail route", 
       databasePath: options.databasePath ?? databasePath,
       agentId,
       name: agentId,
+      capabilities: fixtureCapabilities,
       listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
       createSession: (requestId) => {
         const sessionId =
@@ -123,7 +125,7 @@ it("forwards a mesh Held receipt through the Local service owner's mail route", 
       },
       getSession: (sessionId: string) =>
         // SAFETY: The fixture observes only the Session address.
-        ({ address: `session:${sessionId}` }) as ShiitakeSession,
+        ({ address: `session:${sessionId}` }) as Session,
       bindSessionPath: () => true,
       close: () => Promise.resolve(),
     });

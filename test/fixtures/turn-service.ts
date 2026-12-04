@@ -78,6 +78,7 @@ await runPrivateLocalService(
       databasePath: storePath,
       agentId: `kill-agent-${basename(dirname(storePath))}`,
       getSession: agent.session,
+      capabilities: agent.capabilities,
       listSessions: agent.listSessions,
       createSession: agent.createSession,
       deleteSession: agent.deleteSession,

@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   parseModelPreferenceJson,
   type ModelPreference,
-} from "@fungi.computer/shiitake/model-preference";
+} from "@fungi.computer/session-wire/model-preference";
 
 /** The one module that owns the Agent default's table SQL. */
 const settingsTable = "private_local_model_settings";

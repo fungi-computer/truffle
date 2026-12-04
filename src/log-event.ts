@@ -1,5 +1,5 @@
 import * as Redacted from "effect/Redacted";
-import { ShiitakeError } from "@fungi.computer/shiitake";
+import { ShiitakeError } from "@fungi.computer/session-wire";
 import { privateSqliteFailureCode } from "./private-sqlite-failure.js";
 import { z } from "zod";
 

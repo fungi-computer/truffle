@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 import * as Redacted from "effect/Redacted";
 import { afterEach, expect, it, vi } from "vitest";
-import { ShiitakeError } from "@fungi.computer/shiitake";
+import { ShiitakeError } from "@fungi.computer/session-wire";
 import { z } from "zod";
 import { localFailureMetadata, logEvent } from "../src/log-event.js";
 import { encodeServiceLogRecord } from "../src/private-local-service-log.js";

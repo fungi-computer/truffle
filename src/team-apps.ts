@@ -1,9 +1,9 @@
 import { decodeGillRefusal } from "@fungi.computer/agar/gills";
 import { EventSource } from "eventsource";
 import {
-  createShiitakeClient,
-  type ShiitakeSession,
-} from "@fungi.computer/shiitake/client";
+  createSessionClient,
+  type Session,
+} from "@fungi.computer/session-wire";
 import type { FetchLike } from "@modelcontextprotocol/client";
 import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
 import {
@@ -27,9 +27,7 @@ export type LocalTeamApps = Readonly<{
   openSession: (
     target: Readonly<{ agentId: string; sessionId: string }>,
     signal: AbortSignal,
-  ) => Promise<
-    Readonly<{ session: ShiitakeSession; close: () => Promise<void> }>
-  >;
+  ) => Promise<Readonly<{ session: Session; close: () => Promise<void> }>>;
   surfaceUrl: (surfaceId: string, signal?: AbortSignal) => Promise<URL>;
   read: (signal?: AbortSignal) => Promise<AppDirectory>;
   requestGill: (
@@ -126,7 +124,7 @@ export async function openLocalTeamApps(
           super(url, { fetch });
         }
       }
-      const agent = createShiitakeClient({
+      const agent = createSessionClient({
         baseUrl: `${issuer}${prefix}/local/agents/${encodeURIComponent(target.agentId)}`,
         fetch,
         eventSource: AccountEvents,

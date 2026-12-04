@@ -5,7 +5,7 @@ import type {
   PendingApproval,
 } from "@fungi.computer/approvals";
 import { defineExtension } from "@fungi.computer/shiitake/extensions";
-import type { ShiitakeSession } from "@fungi.computer/shiitake";
+import type { Session } from "@fungi.computer/session-wire";
 import * as Effect from "effect/Effect";
 import {
   mcpFormApprovalContract,
@@ -189,9 +189,9 @@ export function createMcpFormSession() {
   }
   function bindSession(
     sessionId: string,
-    session: ShiitakeSession,
+    session: Session,
     attachment: LocalUiAttachment | undefined,
-  ): ShiitakeSession {
+  ): Session {
     if (attachment === undefined) return session;
     return {
       ...session,

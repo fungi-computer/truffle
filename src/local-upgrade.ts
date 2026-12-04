@@ -9,7 +9,7 @@ import {
   acquireNodeStoreLease,
   type NodeStoreLease,
 } from "@fungi.computer/shiitake/node";
-import { ShiitakeError } from "@fungi.computer/shiitake";
+import { ShiitakeError } from "@fungi.computer/session-wire";
 import { upgradeWoodstockStore } from "@fungi.computer/shiitake/effect";
 import { privateSqliteFailureCode } from "./private-sqlite-failure.js";
 import {
