@@ -1,5 +1,17 @@
 # @fungi.computer/truffle
 
+## 0.23.5
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/carrier@0.2.9
+  - @fungi.computer/shiitake@0.25.3
+  - @fungi.computer/seam@0.2.10
+  - @fungi.computer/shiitake-extensions@0.17.3
+  - @fungi.computer/zookeeper@0.1.3
+
 ## 0.23.4
 
 ### Patch Changes
