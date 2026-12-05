@@ -15,6 +15,7 @@ import type {
   Session,
   TitleCommand,
 } from "@fungi.computer/session-wire";
+import type { InputSource } from "@fungi.computer/shiitake";
 import { logEvent } from "./log-event.js";
 import { modeWithinCeiling } from "./private-local-permission-mode.js";
 import { resolveAgentFolder } from "./private-local-sandbox-policy.js";
@@ -695,8 +696,9 @@ export function createLocalServiceOwners(
     owner: LocalServiceRuntime,
     sessionId: string,
     attachment?: LocalUiAttachment,
+    inputSource: InputSource = "host",
   ): Session {
-    const session = owner.getSession(sessionId, attachment);
+    const session = owner.getSession(sessionId, attachment, inputSource);
     function command(input: PromptCommand | CompactCommand): Promise<Accepted>;
     function command(input: CancelCommand): Promise<CancelResult>;
     function command(
@@ -751,7 +753,7 @@ export function createLocalServiceOwners(
   ) {
     const createRoutes = () =>
       createSessionHttpRoutes(
-        (id) => gatedSession(owner, id, attachment),
+        (id) => gatedSession(owner, id, attachment, "person"),
         owner.listSessions,
         (requestId) => admitted(owner, () => owner.createSession(requestId)),
         owner.deleteSession,

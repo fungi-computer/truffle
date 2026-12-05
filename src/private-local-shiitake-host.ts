@@ -107,7 +107,7 @@ export async function openPrivateLocalShiitakeHost(
 ): Promise<PrivateLocalShiitakeHost> {
   const owner = await openHost(input);
   const routes = createSessionHttpRoutes(
-    (sessionId) => owner.getSession(sessionId),
+    (sessionId) => owner.getSession(sessionId, undefined, "person"),
     owner.listSessions,
     owner.createSession,
     owner.deleteSession,
@@ -254,7 +254,7 @@ export async function openPrivateLocalShiitakeWorkerBatch(
       const owner = await openHost(input.owner);
       owners.push({ name: input.name, owner });
       const routes = createSessionHttpRoutes(
-        (sessionId) => owner.getSession(sessionId),
+        (sessionId) => owner.getSession(sessionId, undefined, "person"),
         owner.listSessions,
         owner.createSession,
         owner.deleteSession,

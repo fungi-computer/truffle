@@ -1,5 +1,13 @@
 # @fungi.computer/truffle
 
+## 0.23.4
+
+### Patch Changes
+
+- Changes since 0.23.3:
+
+  - fix(shiitake): attest self-hosted and local typed input
+
 ## 0.23.3
 
 ### Patch Changes

@@ -57,7 +57,7 @@ import {
 import type { CapabilitySource } from "@fungi.computer/mycelium";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
 import type { Accepted, CommandSettlement } from "@fungi.computer/session-wire";
-import type { VerifiedAgentReply } from "@fungi.computer/shiitake";
+import type { InputSource, VerifiedAgentReply } from "@fungi.computer/shiitake";
 import {
   parseModelPreference,
   type ModelPreference,
@@ -331,8 +331,12 @@ export type PrivateLocalRuntimeHost = Readonly<{
   /** Canonical file path to pass explicitly to a later --db launch. */
   databasePath: string;
   session: Session;
-  /** Address a Session through this same Agent and resource owner. */
-  getSession: (sessionId: string, attachment?: LocalUiAttachment) => Session;
+  /** Address a Session through this owner; only trusted ingress attests its input source. */
+  getSession: (
+    sessionId: string,
+    attachment?: LocalUiAttachment,
+    inputSource?: InputSource,
+  ) => Session;
   /** A selected Session keeps one client's command PATH while this host is live. */
   bindSessionPath: (sessionId: string, path: string) => boolean;
   /** Resolve this Session's effective model and nonsecret credential source. */
@@ -2427,10 +2431,11 @@ export async function openPrivateLocalRuntimeHost(
     const getSession = (
       sessionId: string,
       attachment?: LocalUiAttachment,
+      inputSource: InputSource = "host",
     ): Session => {
       const session = localTools.bindSession(
         sessionId,
-        sessionOwner.session(sessionId),
+        sessionOwner.withMeta(undefined, inputSource).session(sessionId),
         attachment,
       );
       return {
