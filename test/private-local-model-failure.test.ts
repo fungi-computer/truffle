@@ -196,26 +196,28 @@ it("keeps the Local door's reason on the first terminal before cleanup, settleme
       throw new Error("Expected the Local door's failure provenance");
     expect(acquisition.failureReason(projected)).toBeUndefined();
     releaseAllowed.resolve(undefined);
+    // Once every consumer has committed, the raw job can be pruned. The
+    // Session terminal remains the durable owner of the user's failure reason.
     await vi.waitFor(() => {
       expect(
         current.database
-          .prepare("SELECT failure_reason FROM watchdog_jobs WHERE job_id = ?")
-          .get(accepted.commandId)?.failure_reason,
-      ).toBe(reason);
+          .prepare("SELECT state FROM watchdog_jobs WHERE job_id = ?")
+          .get(accepted.commandId),
+      ).toBeUndefined();
     });
     expect((await session.read()).terminals).toEqual([first]);
     expect(JSON.stringify((await session.read()).terminals)).not.toContain(
       privateMarker,
     );
-    expect(
-      current.database
-        .prepare("SELECT failure_reason FROM watchdog_jobs WHERE job_id = ?")
-        .get(accepted.commandId)?.failure_reason,
-    ).not.toContain(privateMarker);
     await current.agent.close();
     await current.host.close();
     current.database.close();
     current = await open();
+    expect(
+      current.database
+        .prepare("SELECT state FROM watchdog_jobs WHERE job_id = ?")
+        .get(accepted.commandId),
+    ).toBeUndefined();
     expect((await current.agent.session("main").read()).terminals).toEqual([
       first,
     ]);

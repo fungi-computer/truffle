@@ -162,11 +162,11 @@ it("every child interrupted by SIGKILL resumes when the service next starts, wit
       database.close();
     }
   };
-  const jobOutcomes = (path: string): string[] => {
+  const sessionOutcomes = (path: string): string[] => {
     const database = openPrivateReadOnlySqliteDatabase(path, 5_000);
     try {
       return database
-        .prepare("SELECT outcome FROM watchdog_jobs")
+        .prepare("SELECT outcome FROM session_inbox WHERE session_id='main'")
         .all()
         .map((row) => String(row.outcome));
     } finally {
@@ -222,15 +222,18 @@ it("every child interrupted by SIGKILL resumes when the service next starts, wit
     const settled = () =>
       databasePaths.every((path) => {
         const states = jobStates(path);
+        if (states === undefined) return false;
+        const outcomes = sessionOutcomes(path);
         return (
-          states !== undefined &&
-          states.length > 0 &&
-          states.every((state) => state === "settled")
+          states.every((state) => state === "settled") &&
+          outcomes.length === 1 &&
+          outcomes[0] === "completed"
         );
       });
     expect(await until(settled)).toBe(true);
-    // Settled by the answer, not by a failure: no child ended as failed.
-    expect(databasePaths.map((path) => jobOutcomes(path))).toEqual(
+    // Session outcomes survive pruning of consumed raw jobs. Reading these
+    // stored facts never selects a child or starts its runtime for recovery.
+    expect(databasePaths.map((path) => sessionOutcomes(path))).toEqual(
       databasePaths.map(() => ["completed"]),
     );
   } finally {
