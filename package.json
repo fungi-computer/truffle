@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/truffle",
-  "version": "0.23.16",
+  "version": "0.23.17",
   "private": false,
   "description": "Truffle: Fungi's local Agent runtime, bundled into the fungi command",
   "type": "module",
@@ -103,7 +103,7 @@
     "@fungi.computer/knapsack": "0.4.49",
     "@fungi.computer/lantern": "0.4.2",
     "@fungi.computer/mycelium": "0.5.18",
-    "@fungi.computer/nacre": "0.15.3",
+    "@fungi.computer/nacre": "0.15.4",
     "@fungi.computer/seam": "0.2.12",
     "@fungi.computer/shiitake": "0.25.12",
     "@fungi.computer/shiitake-extensions": "0.17.12",
