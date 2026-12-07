@@ -117,8 +117,10 @@ async function control<T extends z.ZodType>(
   let value: unknown;
   try {
     value = JSON.parse(text);
-  } catch {
-    throw new Error("The Hub returned an invalid Computer response.");
+  } catch (cause) {
+    throw new Error("The Hub returned an invalid Computer response.", {
+      cause,
+    });
   }
   const result = schema.safeParse(value);
   if (!result.success)
@@ -507,8 +509,10 @@ export async function readPrivateComputerPrices(
   let value: unknown;
   try {
     value = JSON.parse(text);
-  } catch {
-    throw new Error("The Hub returned an invalid Computer price response.");
+  } catch (cause) {
+    throw new Error("The Hub returned an invalid Computer price response.", {
+      cause,
+    });
   }
   const result = pricesSchema.safeParse(value);
   if (!result.success)
