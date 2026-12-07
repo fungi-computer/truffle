@@ -1,5 +1,14 @@
 # @fungi.computer/truffle
 
+## 0.23.14
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/shiitake@0.25.11
+  - @fungi.computer/shiitake-extensions@0.17.11
+  - @fungi.computer/zookeeper@0.1.11
+
 ## 0.23.13
 
 ### Patch Changes
