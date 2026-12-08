@@ -1,5 +1,20 @@
 # @fungi.computer/truffle
 
+## 0.24.2
+
+### Patch Changes
+
+- @fungi.computer/agar@0.38.2
+  - @fungi.computer/mycelium@0.6.1
+  - @fungi.computer/nacre@0.15.7
+  - @fungi.computer/session-wire@0.0.12
+  - @fungi.computer/shiitake@0.25.15
+  - @fungi.computer/knapsack@0.4.51
+  - @fungi.computer/veil@0.12.6
+  - @fungi.computer/shiitake-extensions@0.17.15
+  - @fungi.computer/graft@0.3.11
+  - @fungi.computer/zookeeper@0.1.15
+
 ## 0.24.1
 
 ### Patch Changes
