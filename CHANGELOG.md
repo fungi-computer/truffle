@@ -1,5 +1,19 @@
 # @fungi.computer/truffle
 
+## 0.24.7
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.39.0
+  - @fungi.computer/nacre@0.16.0
+  - @fungi.computer/session-wire@0.0.16
+  - @fungi.computer/shiitake@0.25.19
+  - @fungi.computer/graft@0.3.15
+  - @fungi.computer/shiitake-extensions@0.17.19
+  - @fungi.computer/zookeeper@0.1.19
+
 ## 0.24.6
 
 ### Patch Changes
