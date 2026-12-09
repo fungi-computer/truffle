@@ -1,5 +1,11 @@
 # @fungi.computer/truffle
 
+## 0.24.6
+
+### Patch Changes
+
+- @fungi.computer/nacre@0.15.11
+
 ## 0.24.5
 
 ### Patch Changes
