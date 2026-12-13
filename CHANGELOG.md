@@ -1,5 +1,16 @@
 # @fungi.computer/truffle
 
+## 0.24.22
+
+### Patch Changes
+
+- Changes since 0.24.21:
+
+  - fix(local): launch private team apps without a public route
+
+- Updated dependencies
+  - @fungi.computer/nacre@0.16.14
+
 ## 0.24.21
 
 ### Patch Changes

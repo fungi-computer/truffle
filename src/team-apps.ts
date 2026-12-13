@@ -95,7 +95,8 @@ export async function openLocalTeamApps(
         throw new Error("The App surface is not on the selected Hub");
       url.searchParams.set("authorityVersion", String(app.authorityVersion));
       url.searchParams.set("releaseId", app.releaseId);
-      url.searchParams.set("surfaceRoute", app.surface.stableRoute);
+      if (app.surface.stableRoute !== null)
+        url.searchParams.set("surfaceRoute", app.surface.stableRoute);
       await stillSelected();
       return url;
     },
@@ -165,7 +166,7 @@ export async function openLocalTeamApps(
         String(app.authorityVersion),
       );
       endpoint.searchParams.set("releaseId", app.releaseId);
-      if (app.surface !== null)
+      if (app.surface?.stableRoute != null)
         endpoint.searchParams.set("surfaceRoute", app.surface.stableRoute);
       await stillSelected();
       const response = await createGillClient({
