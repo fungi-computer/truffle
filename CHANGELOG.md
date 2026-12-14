@@ -1,5 +1,14 @@
 # @fungi.computer/truffle
 
+## 0.24.28
+
+### Patch Changes
+
+- Changes since 0.24.27:
+
+  - fix: complete SSH sign-in diagnostic checks
+  - fix: finish SSH sign-in and safe terminal diagnostics
+
 ## 0.24.27
 
 ### Patch Changes

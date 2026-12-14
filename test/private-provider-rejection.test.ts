@@ -195,6 +195,7 @@ it.each([
   ["EAI_AGAIN", "DNS lookup failed"],
   ["ENETUNREACH", "this machine has no network route"],
   ["ECONNREFUSED", "the connection was refused"],
+  ["ConnectionRefused", "the connection was refused"],
 ])(
   "a real %s transport failure names its local cause and never retries",
   async (code, reason) => {

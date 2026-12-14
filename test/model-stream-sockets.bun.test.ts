@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -336,3 +337,28 @@ for (const api of ["pi-messages", "anthropic-messages"] as const) {
     }, 60_000);
   }
 }
+
+it("classifies a real Bun refused socket without retrying the model provider", async () => {
+  const { observeLocalProviderStatus, modelFailureRetryable } =
+    await import("../src/private-provider-rejection.js");
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: () => new Response("unused"),
+  });
+  const url = server.url;
+  await server.stop(true);
+  let requests = 0;
+  const observer = observeLocalProviderStatus({
+    fetch: Object.assign((...args: Parameters<typeof fetch>) => {
+      requests++;
+      return fetch(...args);
+    }, fetch),
+  });
+  await assert.rejects(observer.fetch(url), Error);
+  expect(observer.networkFailure()).toBe("refused");
+  expect(requests).toBe(1);
+  expect(modelFailureRetryable({ network: observer.networkFailure() })).toBe(
+    false,
+  );
+});

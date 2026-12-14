@@ -77,6 +77,7 @@ function existingLogArchive(path: string): fs.Stats | undefined {
 function openNativeServiceLogWriter(
   directory: string,
   name: "service.jsonl" | "service-stream.jsonl" = "service.jsonl",
+  reportFailure: (operation: string, cause: unknown) => void = logEvent,
 ): ServiceLogWriter {
   const path = join(directory, name);
   for (let index = 1; index <= serviceLogBackupFiles; index++) {
@@ -102,7 +103,7 @@ function openNativeServiceLogWriter(
       try {
         close();
       } catch (closeCause) {
-        logEvent("service-log.open-close", closeCause);
+        reportFailure("service-log.open-close", closeCause);
       }
       throw cause;
     }
@@ -320,8 +321,10 @@ export function createServiceLogSampler(
   input: Readonly<{
     readMemory: () => Readonly<{ rss: number; heap: HeapStatistics }>;
     emit: (event: ServiceLogEvent) => void;
+    reportFailure?: (operation: string, cause: unknown) => void;
   }>,
 ) {
+  const reportFailure = input.reportFailure ?? logEvent;
   let timer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
   return {
@@ -334,7 +337,7 @@ export function createServiceLogSampler(
         try {
           memory = input.readMemory();
         } catch (cause) {
-          logEvent("service-log.sample", cause);
+          reportFailure("service-log.sample", cause);
           input.emit({
             event: "memory-unavailable",
             failure: localFailureMetadata("service-log.sample", cause),
@@ -366,9 +369,11 @@ export function createServiceLogLifecycle(
     version: string;
     directory: string;
     openWriter?: OpenServiceLogWriter;
+    reportFailure?: (operation: string, cause: unknown) => void;
     readMemory: () => Readonly<{ rss: number; heap: HeapStatistics }>;
   }>,
 ): ServiceLogLifecycle {
+  const reportFailure = input.reportFailure ?? logEvent;
   let ready = false;
   let closed = false;
   let reason: ServiceLogShutdownReason | undefined;
@@ -393,7 +398,7 @@ export function createServiceLogLifecycle(
           code: "sink-close-failed",
           since: new Date().toISOString(),
         };
-      logEvent("service-log.close", cause);
+      reportFailure("service-log.close", cause);
     }
   };
   const fail = (code: ServiceDiagnosticsFailureCode) => {
@@ -420,18 +425,26 @@ export function createServiceLogLifecycle(
       // Publish failure before disposal/reporting: even a reentrant status read
       // sees the first code/time. No further writer call or retry is permitted.
       fail("sink-write-failed");
-      logEvent("service-log.write", cause);
+      reportFailure("service-log.write", cause);
     }
   };
   const sampler = createServiceLogSampler({
     readMemory: input.readMemory,
     emit,
+    reportFailure,
   });
   try {
-    writer = (input.openWriter ?? openNativeServiceLogWriter)(input.directory);
+    writer =
+      input.openWriter === undefined
+        ? openNativeServiceLogWriter(
+            input.directory,
+            "service.jsonl",
+            reportFailure,
+          )
+        : input.openWriter(input.directory);
   } catch (cause) {
     fail("sink-open-failed");
-    logEvent("service-log.open", cause);
+    reportFailure("service-log.open", cause);
   }
   emit({ event: "starting" });
   return {

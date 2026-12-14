@@ -45,6 +45,7 @@ async function fixture() {
       home: root,
       credentialPath: join(root, "credentials.json"),
       serviceDirectory: join(root, "service"),
+      logDirectory: join(root, ".fungi", "logs"),
     },
   );
   return { root, owners, opened, unavailable };

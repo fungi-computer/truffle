@@ -142,6 +142,7 @@ it("forwards a mesh Held receipt through the Local service owner's mail route", 
       home: root,
       credentialPath: join(root, "credentials.json"),
       serviceDirectory: join(root, ".fungi", "service"),
+      logDirectory: join(root, ".fungi", "logs"),
     },
     meshLinksFactory,
   );

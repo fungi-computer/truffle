@@ -1,5 +1,5 @@
 import { FungiMcpSelectionConflict } from "./private-fungi-mcp-selection.js";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import { createPrivateLocalScheduleCapability } from "./private-local-schedule-client.js";
 export type { PrivateLocalScheduleCapability } from "./private-local-schedule-client.js";
 export type {
@@ -224,6 +224,7 @@ export function createPrivateLocalServiceManager(
   } = {},
 ): PrivateLocalServiceManager {
   const root = capturePrivateLocalConfigRoot(options.home);
+  const logEvent = createLocalFailureLogger(root);
   const selectedDirectory = serviceDirectoryPath(
     options.directory ?? root.serviceDirectory,
   );
@@ -288,7 +289,11 @@ export function createPrivateLocalServiceManager(
       request.signal?.throwIfAborted();
       const ready = await status(Math.min(10_000, waitMs));
       if (ready) {
-        if (ready.version === expectedVersion) return accept(ready);
+        if (
+          ready.version === expectedVersion ||
+          request.replaceRunning === false
+        )
+          return accept(ready);
         // It answered at last, as another version: replace it under the lock.
         const started = await startUnderLock(request);
         if (started !== "busy") return started;
@@ -348,12 +353,29 @@ export function createPrivateLocalServiceManager(
   }
   /**
    * Reuse the registered service when this client can, otherwise stop it so a
-   * service of this version can start; undefined means start one.
+   * service of this version can start; undefined means start one. Diagnostic
+   * probes leave every existing registration unchanged.
    */
   async function reuseOrReplace(
     directory: string,
     registration: ServiceRegistration,
+    replaceRunning: boolean,
   ): Promise<LiveServiceStatus | undefined> {
+    if (!replaceRunning) {
+      if (registration.kind === "other-protocol")
+        throw new Error(
+          "An existing Local service uses another protocol. It was left unchanged.",
+        );
+      if (registration.kind === "unidentified")
+        throw new Error(
+          "An existing Local service registration could not be read. It was left unchanged.",
+        );
+      const probe = await readLiveServiceStatus(registration.record);
+      if (probe.kind === "running") return probe.service;
+      throw new Error(
+        "An existing Local service did not answer this client's status check. It was left unchanged. Run fungi stop only when you want to stop it.",
+      );
+    }
     if (registration.kind === "current") {
       const probe = await readLiveServiceStatus(registration.record);
       // Not answering: the lifetime lease decides between busy and gone.
@@ -386,7 +408,11 @@ export function createPrivateLocalServiceManager(
       const existing =
         registration === undefined
           ? undefined
-          : await reuseOrReplace(directory, registration);
+          : await reuseOrReplace(
+              directory,
+              registration,
+              request.replaceRunning !== false,
+            );
       request.signal?.throwIfAborted();
       if (existing) return accept(existing);
       await assertNoUntrackedServiceOwner(directory);

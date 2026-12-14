@@ -1,9 +1,14 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ShiitakeError } from "@fungi.computer/session-wire";
 import { privateSqliteFailureCode } from "./private-sqlite-failure.js";
 import { z } from "zod";
+
+const defaultRoot = capturePrivateLocalConfigRoot();
 
 const tagSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/);
 const failureCodeSchema = z.object({ code: tagSchema });
@@ -69,7 +74,7 @@ export function localFailureMetadata(
 export function logEvent(
   operation: string,
   cause: unknown,
-  path = join(homedir(), ".fungi", "logs", "local.jsonl"),
+  path = join(defaultRoot.logDirectory, "local.jsonl"),
 ): boolean {
   const directory = dirname(path);
   const line = `${JSON.stringify({ timestamp: new Date().toISOString(), ...localFailureMetadata(operation, cause) })}\n`;
@@ -86,4 +91,12 @@ export function logEvent(
   } catch {
     return false;
   }
+}
+
+/** A host owns this log destination for its lifetime, even after ambient HOME changes. */
+export function createLocalFailureLogger(
+  root: PrivateLocalConfigRoot,
+): (operation: string, cause: unknown) => boolean {
+  const path = join(root.logDirectory, "local.jsonl");
+  return (operation, cause) => logEvent(operation, cause, path);
 }

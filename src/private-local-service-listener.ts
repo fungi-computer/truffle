@@ -1,4 +1,8 @@
-import { localFailureMetadata, logEvent } from "./log-event.js";
+import {
+  localFailureMetadata,
+  logEvent,
+  createLocalFailureLogger,
+} from "./log-event.js";
 import type { LocalModelStreamObserver } from "./private-local-service-trace.js";
 import { bodyLimit } from "hono/body-limit";
 import { ShiitakeError } from "@fungi.computer/session-wire";
@@ -89,9 +93,11 @@ export function createPrivateLocalServiceShutdown(input: {
   closeOwners: () => Promise<void>;
   closeServer: () => Promise<void>;
   closeDiagnostics?: () => void;
+  reportFailure?: (operation: string, cause: unknown) => void;
   removeRecord: () => Promise<void>;
   releaseOwner: () => Promise<void>;
 }) {
+  const reportFailure = input.reportFailure ?? logEvent;
   let draining: Promise<void> | undefined;
   let finishing: Promise<void> | undefined;
   let phase: ServiceDrainPhase = "active";
@@ -113,7 +119,7 @@ export function createPrivateLocalServiceShutdown(input: {
         // Diagnostics cannot strand registration/lease or fail a normal stop.
         // The owned resource latches its typed fault; this protects cleanup
         // against an unexpected disposal callback failure as well.
-        logEvent("service-log.dispose", cause);
+        reportFailure("service-log.dispose", cause);
       }
       try {
         phase = "record";
@@ -182,6 +188,7 @@ export async function runPrivateLocalService(
   onModelStreamRecord?: LocalModelStreamObserver,
   onReady?: () => void,
 ) {
+  const reportFailure = createLocalFailureLogger(root);
   // Publish the same discriminator in the pointer and the acquired owner row.
   const startedAt = await readOwnProcessStart();
   const release = await acquireServiceLock(directory, "owner");
@@ -191,6 +198,7 @@ export async function runPrivateLocalService(
   const version = privateLocalServiceVersion();
   const jsc = await import("bun:jsc");
   const diagnostics = createServiceLogLifecycle({
+    reportFailure,
     directory,
     pid: process.pid,
     version,
@@ -284,7 +292,7 @@ export async function runPrivateLocalService(
     const sqliteFailure = privateSqliteFailureCode(error);
     if (sqliteFailure === "busy" || sqliteFailure === "locked")
       return context.json({ code: "store_in_use" }, 409);
-    logEvent("service-listener.request", error);
+    reportFailure("service-listener.request", error);
     return context.json(
       {
         code: "internal_error",
@@ -405,6 +413,7 @@ export async function runPrivateLocalService(
     },
     releaseOwner: release,
     closeDiagnostics: diagnostics.close,
+    reportFailure,
   });
   const drainDeadlineMs = 4_000;
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -479,9 +488,12 @@ export async function runPrivateLocalService(
                 mode: 0o600,
               },
             );
-          } catch (reportFailure) {
+          } catch (reportCause) {
             // A broken report channel cannot replace the native refusal.
-            logEvent("service-listener.native-refusal-report", reportFailure);
+            reportFailure(
+              "service-listener.native-refusal-report",
+              reportCause,
+            );
           }
         }
         throw cause instanceof LocalBwrapUnavailable
@@ -743,11 +755,11 @@ export async function runPrivateLocalService(
     // Owner shutdown tracks this task; requests share its ordinary ownerFor.
     void owners.restore();
     void owners.refreshMesh().catch((cause: unknown) => {
-      logEvent("service-listener.mesh-start", cause);
+      reportFailure("service-listener.mesh-start", cause);
     });
     await stopped.promise;
   } catch (cause) {
-    logEvent("service-listener.lifecycle", cause);
+    reportFailure("service-listener.lifecycle", cause);
     diagnostics.failure(
       localFailureMetadata("service-listener.lifecycle", cause),
     );

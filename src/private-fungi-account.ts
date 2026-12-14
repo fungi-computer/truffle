@@ -1945,7 +1945,11 @@ export function fungiAccountTeam(credential: Credential): FungiAccountTeam {
 
 /** Pi uses its own locked modify; this owner supplies the same refresh as MCP. */
 export function createFungiAccountOAuth(
-  input: { credentialPath?: string; fetch?: FetchLike } = {},
+  input: {
+    credentialPath?: string;
+    fetch?: FetchLike;
+    browserAvailable?: () => boolean;
+  } = {},
 ): OAuthAuth {
   const options = {
     ...input,
@@ -1958,12 +1962,10 @@ export function createFungiAccountOAuth(
     isSubscription: true,
     async login(interaction) {
       const saved = await readCredential(options.credentialPath);
-      await signInFungiAccount(saved?.issuer ?? "https://fungi.computer", {
+      const endpoint = saved?.issuer ?? "https://fungi.computer";
+      const loginOptions: PrivateFungiAccountLoginOptions = {
         ...options,
         signal: interaction.signal,
-        openBrowser: (url) => {
-          interaction.notify({ type: "auth_url", url: url.href });
-        },
         chooseTeam: (teams) =>
           interaction.prompt({
             type: "select",
@@ -1975,7 +1977,47 @@ export function createFungiAccountOAuth(
               description: team.handle,
             })),
           }),
-      });
+      };
+      const browserAvailable = (
+        input.browserAvailable ?? platformBrowserAvailable
+      )();
+      const method = browserAvailable
+        ? z.enum(["browser", "copy_code"]).parse(
+            await interaction.prompt({
+              type: "select",
+              signal: interaction.signal,
+              message: "How should Fungi sign in?",
+              options: [
+                { id: "browser", label: "Open a browser on this machine" },
+                {
+                  id: "copy_code",
+                  label: "Use a device code from any browser",
+                },
+              ],
+            }),
+          )
+        : "copy_code";
+      if (method === "browser") {
+        await signInFungiAccount(endpoint, {
+          ...loginOptions,
+          openBrowser: (url) => {
+            interaction.notify({ type: "auth_url", url: url.href });
+          },
+        });
+      } else {
+        await signInFungiAccountWithDeviceCode(endpoint, {
+          ...loginOptions,
+          showDeviceCode: (code) => {
+            interaction.notify({
+              type: "device_code",
+              verificationUri: code.verificationUri,
+              userCode: code.userCode,
+              openBrowserOnConfirm: false,
+              expiresInSeconds: code.expiresInSeconds,
+            });
+          },
+        });
+      }
       const current = await readCredential(options.credentialPath);
       if (current === undefined || current.access === "")
         throw new Error("Fungi sign-in did not finish");

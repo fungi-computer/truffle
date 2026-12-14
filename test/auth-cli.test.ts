@@ -130,36 +130,39 @@ describe("Local auth CLI", () => {
       },
     );
 
-    it.each([401, 403])(
-      "refuses HTTP %i before saving and caps re-prompts",
-      async (status) => {
-        vi.stubGlobal(
-          "fetch",
-          vi.fn(() => Promise.resolve(new Response(null, { status }))),
-        );
-        const { run, stored, notices } = keyLogin("synthetic-invalid-key");
-        await expect(run).rejects.toThrow(
-          status === 401
-            ? "rejected this API key"
-            : "denied the Models verification request (HTTP 403)",
-        );
-        expect(stored).toEqual([]);
-        expect(fetch).toHaveBeenCalledTimes(3);
-        expect(notices.join("\n")).not.toContain("fungi login");
-        expect(notices.join("\n")).toContain(
-          "Paste a different key, or press Esc to go back.",
-        );
-        await expect(run).rejects.not.toThrow("fungi login");
-        expect(notices.join("\n")).not.toContain("synthetic-invalid-key");
-        if (status === 403) {
-          expect(notices.join("\n")).toContain(
-            "may lack Models read permission",
-          );
-          expect(notices.join("\n")).not.toContain("rejected this API key");
-        }
-        expect(notices.join("\n")).not.toContain("login complete");
-      },
-    );
+    it("refuses HTTP 401 before saving and caps re-prompts", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => Promise.resolve(new Response(null, { status: 401 }))),
+      );
+      const { run, stored, notices } = keyLogin("synthetic-invalid-key");
+      await expect(run).rejects.toThrow("rejected this API key");
+      expect(stored).toEqual([]);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(notices.join("\n")).toContain(
+        "Paste a different key, or press Esc to go back.",
+      );
+      expect(notices.join("\n")).not.toContain("fungi login");
+      expect(notices.join("\n")).not.toContain("synthetic-invalid-key");
+      expect(notices.join("\n")).not.toContain("login complete");
+    });
+    it("saves an HTTP 403 restricted key with one limited-key note and no verification claim", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => Promise.resolve(new Response(null, { status: 403 }))),
+      );
+      const { run, stored, notices } = keyLogin("synthetic-limited-key");
+      await run;
+      expect(stored).toEqual([
+        { type: "api_key", key: "synthetic-limited-key" },
+      ]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(notices.join("\n")).toContain("Limited key");
+      expect(notices.join("\n")).toContain("HTTP 403");
+      expect(notices.join("\n")).not.toContain("rejected");
+      expect(notices.join("\n")).not.toContain("API key verified");
+      expect(notices.join("\n")).not.toContain("synthetic-limited-key");
+    });
 
     it("still completes with a non-empty API key", async () => {
       const { run, stored, notices } = keyLogin("synthetic-api-key");

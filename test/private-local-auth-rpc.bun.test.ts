@@ -1,3 +1,16 @@
+import {
+  createModels,
+  createProvider,
+  type AuthInteraction,
+} from "@earendil-works/pi-ai";
+import {
+  stream,
+  streamSimple,
+} from "@earendil-works/pi-ai/api/openai-completions";
+import {
+  createFungiAccountOAuth,
+  createFungiAccountCredentialStore,
+} from "../src/private-fungi-account.js";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -624,7 +637,7 @@ test("the TUI's /login through the real service sees and signs in an extension's
 });
 
 test.each([401, 403])(
-  "API-key HTTP %i crosses the service with its safe cause and never persists",
+  "API-key HTTP %i is either refused safely or saved as limited",
   async (status) => {
     const server = Bun.serve({
       port: 0,
@@ -640,47 +653,183 @@ test.each([401, 403])(
       ...original,
       baseUrl: server.url.href.replace(/\/$/u, ""),
     };
-    let stored = false;
-    const models: LocalAuthModels = {
-      getAuth: () => Promise.resolve(undefined),
-      getProviders: () => [provider],
-      checkAuth: () => Promise.resolve(undefined),
-      logout: () => Promise.resolve(),
-      login: async (_id, _type, interaction) => {
-        if (provider.auth.apiKey?.login === undefined)
-          throw new Error("Missing fixture key login");
-        const credential = await provider.auth.apiKey.login({
-          ...interaction,
-          signal: interaction.signal ?? new AbortController().signal,
-        });
-        stored = true;
-        return credential;
-      },
-    };
+    const home = await mkdtemp(join(tmpdir(), "fungi-key-permission-"));
+    const credentialPath = join(home, "credentials.json");
+    const models = await openPrivateModels(credentialPath);
+    models.setProvider(provider);
     try {
       await withService(
-        (args, options) => runLocalAuthCli(args, { ...options, models }),
+        (args, options) =>
+          runLocalAuthCli(args, { ...options, credentialPath, models }),
         async (manager) => {
-          await assert.rejects(
-            manager.auth(
-              { command: "login", provider: "openai", authType: "api_key" },
-              {
-                prompt: () => Promise.resolve("synthetic-invalid-key"),
-                notify: () => undefined,
+          const notices: string[] = [];
+          const login = manager.auth(
+            { command: "login", provider: "openai", authType: "api_key" },
+            {
+              prompt: () => Promise.resolve("synthetic-key"),
+              notify: (event) => {
+                if (event.type === "info") notices.push(event.message);
               },
-            ),
-            (cause: unknown) =>
-              cause instanceof Error &&
-              cause.message ===
-                (status === 401
-                  ? "OpenAI rejected this API key (HTTP 401)."
-                  : "OpenAI denied the Models verification request (HTTP 403). This key may lack Models read permission; it is not verified."),
+            },
           );
-          assert.equal(stored, false);
+          if (status === 401) {
+            await assert.rejects(
+              login,
+              /OpenAI rejected this API key \(HTTP 401\)/,
+            );
+            assert.equal(
+              await createPrivateCredentialStore(credentialPath).read("openai"),
+              undefined,
+            );
+          } else {
+            await login;
+            assert.deepEqual(
+              await createPrivateCredentialStore(credentialPath).read("openai"),
+              { type: "api_key", key: "synthetic-key" },
+            );
+            assert.ok(
+              notices.some(
+                (note) =>
+                  note.includes("Limited key") && note.includes("HTTP 403"),
+              ),
+            );
+            assert.equal(notices.join("\n").includes("synthetic-key"), false);
+          }
         },
       );
     } finally {
       await server.stop(true);
+      await rm(home, { recursive: true, force: true });
     }
   },
 );
+
+test("TUI Fungi login carries a real device flow through Pi and the auth RPC", async () => {
+  const home = await mkdtemp(join(tmpdir(), "fungi-tui-device-")),
+    credentialPath = join(home, "credentials.json"),
+    issuer = "https://hub.test";
+  await createPrivateCredentialStore(credentialPath).modify("fungi", () =>
+    Promise.resolve({
+      type: "oauth",
+      access: "",
+      refresh: "",
+      expires: 0,
+      issuer,
+      clientId: "fungi-cli",
+    }),
+  );
+  const token = new UnsecuredJWT({
+    sub: "user-1",
+    "https://fungi.computer/oauth/login": "login-1",
+  }).encode();
+  const calls: string[] = [];
+  const fetch = async (input: string | URL, init?: RequestInit) => {
+    const path = new URL(input).pathname;
+    calls.push(path);
+    const body = new URLSearchParams(await new Response(init?.body).text());
+    if (path === "/api/auth/device/code")
+      assert.equal(body.get("client_id"), "fungi-device");
+    if (path === "/api/auth/oauth2/token")
+      assert.equal(
+        body.get("grant_type"),
+        "urn:ietf:params:oauth:grant-type:device_code",
+      );
+    if (init?.method === "HEAD") return new Response(null, { status: 200 });
+    if (path === "/api/auth/device/code")
+      return Response.json({
+        device_code: "synthetic-device-secret",
+        user_code: "BCDFGHJK",
+        verification_uri: issuer + "/device",
+        verification_uri_complete: issuer + "/device?user_code=BCDFGHJK",
+        expires_in: 600,
+        interval: 1,
+      });
+    if (path === "/api/auth/oauth2/token")
+      return Response.json({
+        access_token: token,
+        refresh_token: "synthetic-refresh",
+        token_type: "Bearer",
+        expires_in: 3600,
+      });
+    if (path === "/.well-known/oauth-authorization-server")
+      return Response.json({
+        issuer,
+        authorization_endpoint: issuer + "/api/auth/oauth2/authorize",
+        token_endpoint: issuer + "/api/auth/oauth2/token",
+        revocation_endpoint: issuer + "/api/auth/oauth2/revoke",
+        response_types_supported: ["code"],
+      });
+    if (path === "/api/v1/teams")
+      return Response.json({
+        kind: "accepted",
+        items: [{ teamId: "team-1", handle: "one", name: "One" }],
+        nextCursor: null,
+      });
+    return new Response(null, { status: 404 });
+  };
+  const config = { credentialPath, fetch };
+  const models = createModels({
+    credentials: createFungiAccountCredentialStore(config),
+  });
+  models.setProvider(
+    createProvider({
+      id: "fungi",
+      models: [],
+      auth: {
+        oauth: createFungiAccountOAuth({
+          ...config,
+          browserAvailable: () => false,
+        }),
+      },
+      api: { stream, streamSimple },
+    }),
+  );
+  const controller = new AbortController();
+  const events: Parameters<AuthInteraction["notify"]>[0][] = [];
+  try {
+    await withService(
+      (args, options) => runLocalAuthCli(args, { ...options, models }),
+      async (manager) => {
+        await manager.auth(
+          { command: "login", provider: "fungi", authType: "oauth" },
+          {
+            signal: controller.signal,
+            prompt: () =>
+              Promise.reject(new Error("No browser prompt expected")),
+            notify: (event) => {
+              events.push(event);
+              if (event.type === "auth_url") controller.abort();
+            },
+          },
+        );
+      },
+    );
+    assert.deepEqual(
+      events.filter((event) => event.type === "device_code"),
+      [
+        {
+          type: "device_code",
+          userCode: "BCDFGHJK",
+          verificationUri: issuer + "/device",
+          openBrowserOnConfirm: false,
+          expiresInSeconds: 600,
+        },
+      ],
+    );
+    assert.equal(
+      events.some((event) => event.type === "auth_url"),
+      false,
+    );
+    assert.equal(
+      calls.some((path) => path.includes("authorize")),
+      false,
+    );
+    const saved =
+      await createPrivateCredentialStore(credentialPath).read("fungi");
+    assert.ok(saved?.type === "oauth");
+    assert.equal(saved.access, token);
+    assert.equal(saved.refresh, "synthetic-refresh");
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

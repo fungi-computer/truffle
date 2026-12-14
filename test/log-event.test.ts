@@ -1,10 +1,19 @@
+import { z } from "zod";
+import { capturePrivateLocalConfigRoot } from "../src/private-local-config-root.js";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ShiitakeError } from "@fungi.computer/session-wire";
-import { localFailureMetadata, logEvent } from "../src/log-event.js";
-import { encodeServiceLogRecord } from "../src/private-local-service-log.js";
+import {
+  createLocalFailureLogger,
+  localFailureMetadata,
+  logEvent,
+} from "../src/log-event.js";
+import {
+  createServiceLogLifecycle,
+  encodeServiceLogRecord,
+} from "../src/private-local-service-log.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -140,5 +149,61 @@ it("names the failure by tag or code and never by its message", () => {
       failure: localFailureMetadata("op", cause),
     });
     expect(line).not.toContain(secret);
+  }
+});
+
+it("binds diagnostics to captured config A, not later ambient HOME B", () => {
+  const temporary = mkdtempSync(join(tmpdir(), "local-log-config-"));
+  const previous = process.env.HOME;
+  try {
+    const captured = capturePrivateLocalConfigRoot(join(temporary, "a"));
+    const config = Object.freeze({
+      ...captured,
+      logDirectory: join(captured.home, "operator-logs"),
+    });
+    const record = createLocalFailureLogger(config);
+    process.env.HOME = join(temporary, "b");
+    expect(
+      record("fixture.config-root", new Error("synthetic-private-key")),
+    ).toBe(true);
+    const lifecycle = createServiceLogLifecycle({
+      directory: config.serviceDirectory,
+      pid: process.pid,
+      version: "fixture",
+      reportFailure: record,
+      openWriter: () => {
+        throw new Error("synthetic-private-log-sink");
+      },
+      readMemory: () => {
+        throw new Error("A failed sink must not read memory");
+      },
+    });
+    expect(lifecycle.getStatus()).toMatchObject({
+      state: "failed",
+      code: "sink-open-failed",
+    });
+    lifecycle.close();
+    const text = readFileSync(join(config.logDirectory, "local.jsonl"), "utf8");
+    const schema = z.object({ operation: z.string() });
+    const records = text
+      .trim()
+      .split("\n")
+      .map((line) => schema.parse(JSON.parse(line)));
+    expect(records.map((record) => record.operation)).toEqual([
+      "fixture.config-root",
+      "service-log.open",
+    ]);
+    expect(text).not.toContain("synthetic-private-log-sink");
+    expect(text).not.toContain("synthetic-private-key");
+    expect(() =>
+      readFileSync(join(captured.logDirectory, "local.jsonl")),
+    ).toThrow();
+    expect(() =>
+      readFileSync(join(temporary, "b/.fungi/logs/local.jsonl")),
+    ).toThrow();
+  } finally {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
+    rmSync(temporary, { recursive: true, force: true });
   }
 });

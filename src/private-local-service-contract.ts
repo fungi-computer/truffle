@@ -172,9 +172,15 @@ export type PrivateLocalServiceManager = Readonly<{
    * registered one and start this build's. Once this client has reached a
    * service it keeps any service of its protocol and throws
    * `LocalServiceUpdated` for another protocol. Every request starts here.
+   * A diagnostic start with replaceRunning=false reports any registered
+   * service without stopping it; only an absent registration may start one.
    */
   start: (
-    options?: PrivateLocalServiceRequestOptions,
+    options?: PrivateLocalServiceRequestOptions &
+      Readonly<{
+        /** Doctor may start an absent service, but never replace a live owner. */
+        replaceRunning?: boolean;
+      }>,
   ) => Promise<PrivateLocalServiceStatus>;
   createSession: (
     creation: PrivateLocalSessionCreation,

@@ -108,6 +108,7 @@ export function observeLocalProviderStatus(
               network = "offline";
               break;
             case "ECONNREFUSED":
+            case "ConnectionRefused":
               network = "refused";
               break;
           }

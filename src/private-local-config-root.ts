@@ -15,6 +15,7 @@ export type PrivateLocalConfigRoot = Readonly<{
   home: string;
   credentialPath: string;
   serviceDirectory: string;
+  logDirectory: string;
 }>;
 
 /**
@@ -33,5 +34,6 @@ export function capturePrivateLocalConfigRoot(
     home: selected,
     credentialPath: resolveDefaultCredentialPath(selected),
     serviceDirectory: join(selected, ".fungi", "service"),
+    logDirectory: join(selected, ".fungi", "logs"),
   });
 }

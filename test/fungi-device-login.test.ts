@@ -9,6 +9,7 @@ import type { FetchLike } from "@modelcontextprotocol/client";
 import { createPrivateCredentialStore } from "../src/private-file-credential-store.js";
 import {
   privateFungiAccountOAuthProvider,
+  createFungiAccountOAuth,
   signInFungiAccountWithDeviceCode,
   type FungiDeviceCode,
 } from "../src/private-fungi-account.js";
@@ -23,6 +24,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   syncBuiltinESMExports();
   await rm(root, { recursive: true, force: true });
@@ -286,4 +288,97 @@ it("honors the server interval and retains the five-second slow-down for later p
     showDeviceCode: () => undefined,
   });
   expect(waits).toEqual([5_000, 5_000, 10_000, 10_000]);
+});
+
+it.each([false, true])(
+  "the TUI Fungi OAuth adapter offers device sign-in even when browserAvailable=%s",
+  async (browserAvailable) => {
+    pollingClock();
+    await createPrivateCredentialStore(credentialPath).modify("fungi", () =>
+      Promise.resolve({
+        type: "oauth",
+        access: "",
+        refresh: "",
+        expires: 0,
+        issuer: hub,
+        clientId: "fungi-cli",
+      }),
+    );
+    const answers: TokenAnswer[] = [];
+    const fake = deviceHub(answers);
+    answers.push(fake.approved);
+    const controller = new AbortController();
+    const events: import("@earendil-works/pi-ai").AuthEvent[] = [];
+    const selected: string[] = [];
+    const credential = await createFungiAccountOAuth({
+      credentialPath,
+      fetch: fake.fetch,
+      browserAvailable: () => browserAvailable,
+    }).login({
+      signal: controller.signal,
+      prompt: (prompt) => {
+        expect(prompt.type).toBe("select");
+        if (prompt.type !== "select") throw new Error("Unexpected auth prompt");
+        expect(prompt.options.map((option) => option.id)).toContain(
+          "copy_code",
+        );
+        selected.push("copy_code");
+        return Promise.resolve("copy_code");
+      },
+      notify: (event) => {
+        events.push(event);
+        if (event.type === "auth_url") controller.abort();
+      },
+    });
+    expect(selected).toHaveLength(browserAvailable ? 1 : 0);
+    expect(events.filter((event) => event.type === "device_code")).toEqual([
+      {
+        type: "device_code",
+        verificationUri: hub + "/device",
+        userCode: "BCDFGHJK",
+        openBrowserOnConfirm: false,
+        expiresInSeconds: 600,
+      },
+    ]);
+    expect(events.some((event) => event.type === "auth_url")).toBe(false);
+    expect(credential).toMatchObject({ issuer: hub, clientId: "fungi-device" });
+  },
+);
+
+it("the TUI Fungi adapter defaults to device sign-in over SSH without a display", async () => {
+  pollingClock();
+  vi.stubEnv("SSH_CONNECTION", "synthetic-ssh");
+  vi.stubEnv("DISPLAY", undefined);
+  vi.stubEnv("WAYLAND_DISPLAY", undefined);
+  await createPrivateCredentialStore(credentialPath).modify("fungi", () =>
+    Promise.resolve({
+      type: "oauth",
+      access: "",
+      refresh: "",
+      expires: 0,
+      issuer: hub,
+      clientId: "fungi-cli",
+    }),
+  );
+  const answers: TokenAnswer[] = [];
+  const fake = deviceHub(answers);
+  answers.push(fake.approved);
+  const controller = new AbortController();
+  const events: import("@earendil-works/pi-ai").AuthEvent[] = [];
+  await createFungiAccountOAuth({ credentialPath, fetch: fake.fetch }).login({
+    signal: controller.signal,
+    prompt: () =>
+      Promise.reject(new Error("No local-browser question expected")),
+    notify: (event) => {
+      events.push(event);
+      if (event.type === "auth_url") controller.abort();
+    },
+  });
+  expect(events.filter((event) => event.type === "device_code")).toHaveLength(
+    1,
+  );
+  expect(events.some((event) => event.type === "auth_url")).toBe(false);
+  expect(
+    fake.requests.some((request) => request.path === "/api/auth/device/code"),
+  ).toBe(true);
 });

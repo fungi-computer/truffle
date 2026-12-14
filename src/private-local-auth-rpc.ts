@@ -102,6 +102,8 @@ const eventSchema = z.discriminatedUnion("type", [
     type: z.literal("device_code"),
     userCode: z.string(),
     verificationUri: z.string(),
+    openBrowserOnConfirm: z.boolean().optional(),
+    copyCodeOnConfirm: z.boolean().optional(),
     intervalSeconds: z.number().optional(),
     expiresInSeconds: z.number().optional(),
   }),
@@ -368,6 +370,10 @@ class AuthPresenterTarget extends RpcTarget {
           userCode: parsed.userCode,
           verificationUri: parsed.verificationUri,
         };
+        if (parsed.openBrowserOnConfirm !== undefined)
+          decoded.openBrowserOnConfirm = parsed.openBrowserOnConfirm;
+        if (parsed.copyCodeOnConfirm !== undefined)
+          decoded.copyCodeOnConfirm = parsed.copyCodeOnConfirm;
         if (parsed.intervalSeconds !== undefined)
           decoded.intervalSeconds = parsed.intervalSeconds;
         if (parsed.expiresInSeconds !== undefined)

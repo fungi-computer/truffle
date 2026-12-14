@@ -13,7 +13,7 @@ import {
   modelFailureRetryable,
   observeLocalProviderStatus,
 } from "./private-provider-rejection.js";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import { localArchiveHandoff } from "./local-archive-handoff.js";
 import { createMcpFormSession } from "./private-mcp-form-session.js";
 import { localExecEscapeReview } from "./private-local-exec-review.js";
@@ -911,6 +911,7 @@ export function createPrivateLocalModelSource(
     agent?: () => ModelPreference | null;
     /** Where Local opened the collection from: only then are saved sign-ins named. */
     credentialPath?: string | undefined;
+    configRoot?: PrivateLocalConfigRoot;
   }>,
   onModelStreamRecord?: LocalModelStreamObserver,
 ): ModelSource &
@@ -925,6 +926,9 @@ export function createPrivateLocalModelSource(
       signal: AbortSignal,
     ) => Promise<void>;
   }> {
+  const logEvent = createLocalFailureLogger(
+    defaults?.configRoot ?? capturePrivateLocalConfigRoot(),
+  );
   const model =
     modelId === undefined || providerId === undefined
       ? undefined
@@ -1419,6 +1423,7 @@ export async function createPrivateLocalTools(
   escapeForSession?: (sessionId: string) => LocalExecEscapeStage,
   policyForSession?: (sessionId: string) => LocalExecPolicyRun,
 ): Promise<PrivateLocalTools> {
+  const logEvent = createLocalFailureLogger(configRoot);
   const forms = createMcpFormSession();
   const root = await realpath(resolve(invocationRoot));
   const port = await createPrivateInvocationFilesPort(
@@ -1584,7 +1589,10 @@ type LocalRuntimeOwner = NodeRuntimeHost &
     settled: () => Promise<{ idle: boolean; wakeAt: number | null }>;
   }>;
 
-function localRuntimeOwner(): LocalRuntimeOwner {
+function localRuntimeOwner(
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
+): LocalRuntimeOwner {
+  const logEvent = createLocalFailureLogger(configRoot);
   const host = nodeRuntimeHost((cause) => {
     logEvent("shiitake_reconciliation_failed", cause);
   });
@@ -1743,6 +1751,7 @@ export async function openPrivateLocalRuntimeHost(
   suppliedModels?: Models,
 ): Promise<PrivateLocalRuntimeHost> {
   const configRoot = input.configRoot ?? capturePrivateLocalConfigRoot();
+  const logEvent = createLocalFailureLogger(configRoot);
   const models =
     suppliedModels ?? (await openPrivateModels(configRoot.credentialPath));
   const root = await realpath(resolve(input.invocationRoot));
@@ -1788,7 +1797,7 @@ export async function openPrivateLocalRuntimeHost(
           sessionId: input.createdBySessionId,
         },
   );
-  const runtime = localRuntimeOwner();
+  const runtime = localRuntimeOwner(configRoot);
   let lease: NodeStoreLease | undefined;
   let providerCacheKey: string | undefined;
   let database: PrivateSqliteDatabase | undefined;
@@ -2331,6 +2340,7 @@ export async function openPrivateLocalRuntimeHost(
       input.reasoning,
       {
         agent: readAgentModel,
+        configRoot,
         credentialPath:
           suppliedModels === undefined ? configRoot.credentialPath : undefined,
       },

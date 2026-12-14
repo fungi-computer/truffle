@@ -31,6 +31,7 @@ it("passes captured A through the existing leaf parameters after ambient HOME be
       home: homeA,
       credentialPath: join(homeA, ".config", "fungi", "credentials.json"),
       serviceDirectory: join(homeA, ".fungi", "service"),
+      logDirectory: join(homeA, ".fungi", "logs"),
     });
     // Capture is path selection, not a credential read or service startup.
     await expect(access(root.serviceDirectory)).rejects.toMatchObject({

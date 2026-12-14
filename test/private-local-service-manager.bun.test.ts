@@ -20,6 +20,7 @@ import {
   handshake,
   privateLocalServiceProtocol,
   readServiceRecord,
+  readServiceRegistration,
   serviceDirectory,
   type ServiceRecord,
 } from "../src/private-local-service-discovery.js";
@@ -800,4 +801,129 @@ describe("private Local service manager", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+it.each([false, true])(
+  "a diagnostic start preserves an older running build (lease=%s)",
+  async (lease) => {
+    const home = await mkdtemp(join(tmpdir(), "fungi-doctor-reuse-")),
+      directory = await serviceDirectory(join(home, "service"));
+    const serviceId = localServiceIds.service.generate();
+    const version = "a".repeat(64);
+    const writes: string[] = [];
+    const server: ReturnType<typeof serve> = serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const path = new URL(request.url).pathname;
+        if (path === `/service/${serviceId}/status`)
+          return Response.json({
+            diagnostics: { state: "active" },
+            serviceId,
+            protocol: privateLocalServiceProtocol,
+            version,
+            pid: process.pid,
+            startedAt: testProcessStart,
+            baseUrl: server.url.origin,
+          });
+        writes.push(path);
+        return new Response(null, { status: 404 });
+      },
+    });
+    const record: ServiceRecord = {
+      serviceId,
+      protocol: privateLocalServiceProtocol,
+      version,
+      pid: process.pid,
+      startedAt: testProcessStart,
+      baseUrl: server.url.origin,
+    };
+    await writeFile(join(directory, "service.json"), JSON.stringify(record));
+    const release = lease
+      ? await acquireServiceLock(directory, "owner")
+      : undefined;
+    try {
+      const manager = createPrivateLocalServiceManager({
+        home,
+        directory,
+        executable: join(home, "must-not-start"),
+      });
+      const ready = await manager.start({ replaceRunning: false });
+      expect(ready.version).toBe(version);
+      expect(ready.serviceId).toBe(serviceId);
+      expect(await readServiceRecord(directory)).toEqual(record);
+      expect(writes).toEqual([]);
+    } finally {
+      await release?.();
+      await server.stop(true);
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it("a diagnostic start leaves an unresponsive registered service unchanged", async () => {
+  const home = await mkdtemp(join(tmpdir(), "fungi-doctor-unresponsive-")),
+    directory = await serviceDirectory(join(home, "service"));
+  const server = serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(null, { status: 503 }),
+  });
+  const record: ServiceRecord = {
+    serviceId: localServiceIds.service.generate(),
+    protocol: privateLocalServiceProtocol,
+    version: "older-build",
+    pid: process.pid,
+    startedAt: testProcessStart,
+    baseUrl: server.url.origin,
+  };
+  await writeFile(join(directory, "service.json"), JSON.stringify(record));
+  try {
+    const manager = createPrivateLocalServiceManager({
+      home,
+      directory,
+      executable: join(home, "must-not-start"),
+    });
+    await assert.rejects(
+      manager.start({ replaceRunning: false }),
+      /It was left unchanged/u,
+    );
+    expect(await readServiceRecord(directory)).toEqual(record);
+  } finally {
+    await server.stop(true);
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+it("a diagnostic start reports another protocol without changing its live registration", async () => {
+  const home = await mkdtemp(join(tmpdir(), "fungi-doctor-protocol-")),
+    directory = await serviceDirectory(join(home, "service"));
+  const lifecycle = {
+    serviceId: localServiceIds.service.generate(),
+    protocol: privateLocalServiceProtocol + 1,
+    version: "older-protocol-build",
+    pid: process.pid,
+    startedAt: testProcessStart,
+    baseUrl: "http://127.0.0.1:65535",
+  };
+  await writeFile(join(directory, "service.json"), JSON.stringify(lifecycle));
+  const release = await acquireServiceLock(directory, "owner");
+  try {
+    const manager = createPrivateLocalServiceManager({
+      home,
+      directory,
+      executable: join(home, "must-not-start"),
+    });
+    await assert.rejects(
+      manager.start({ replaceRunning: false }),
+      /another protocol\. It was left unchanged\./u,
+    );
+    expect(await readServiceRegistration(directory)).toEqual({
+      kind: "other-protocol",
+      lifecycle,
+    });
+  } finally {
+    await release();
+    await rm(home, { recursive: true, force: true });
+  }
 });

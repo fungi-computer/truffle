@@ -263,12 +263,13 @@ for a ready service, so an unsafe runtime directory or missing native package is
 reported before the first Session. It prints a typed startup refusal or the live
 `FAILED <code> since <timestamp>` diagnostic (or ACTIVE).
 
-Client-side Local failures write content-free metadata to
-`~/.fungi/logs/local.jsonl`, never stderr. The private log retains at most 1 MiB
-plus one rotation. Provider keys, response bodies and exception messages are not
-written there. OpenAI and Anthropic API-key login checks the authenticated
-models endpoint before saving; doctor repeats that bounded check using Pi's
-effective credential, including ambient keys.
+Client-side Local failures write content-free metadata to the captured host
+config root’s `logDirectory/local.jsonl` (normally `~/.fungi/logs/local.jsonl`),
+never stderr. The private log retains at most 1 MiB plus one rotation. Provider
+keys, response bodies and exception messages are not written there. OpenAI and
+Anthropic API-key login checks the authenticated models endpoint before saving;
+doctor repeats that bounded check using Pi's effective credential, including
+ambient keys.
 
 The earlier LogTape probe was rejected on native mode and swallowed-rename
 failures; it is not an adoption option. Its old candidate tests are superseded

@@ -16,7 +16,7 @@ import type {
   TitleCommand,
 } from "@fungi.computer/session-wire";
 import type { InputSource } from "@fungi.computer/shiitake";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import { modeWithinCeiling } from "./private-local-permission-mode.js";
 import { resolveAgentFolder } from "./private-local-sandbox-policy.js";
 import {
@@ -277,6 +277,7 @@ export function createLocalServiceOwners(
   >[0]["onModelStreamRecord"],
 ) {
   deferExtensionArchiveNotices(configRoot.home);
+  const logEvent = createLocalFailureLogger(configRoot);
   const extensions =
     suppliedExtensions ??
     localExtensions({

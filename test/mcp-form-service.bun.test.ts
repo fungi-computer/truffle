@@ -48,6 +48,7 @@ async function withFormService(
     home: root,
     credentialPath: join(root, "credentials.json"),
     serviceDirectory: await serviceDirectory(join(root, "service")),
+    logDirectory: join(root, ".fungi", "logs"),
   };
   const database = new DatabaseSync(":memory:");
   const ledger = new ApprovalLedger({
