@@ -2,6 +2,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import {
   isRetryableProviderRejection,
+  observeProviderStatus,
   providerDisplayNames,
   type ProviderRejection,
 } from "@fungi.computer/mule";
@@ -16,6 +17,7 @@ export type ModelFailureInput = Readonly<{
   refusal?: Readonly<{ category: string; message: string }> | undefined;
   upstream?: AssistantMessage | undefined;
   rejection?: ProviderRejection | undefined;
+  network?: "dns" | "offline" | "refused" | undefined;
 }>;
 
 /** Local retries only a typed transient, never cancellation or a turn refusal. */
@@ -23,6 +25,7 @@ export function modelFailureRetryable(failure: ModelFailureInput): boolean {
   return (
     failure.refusal === undefined &&
     failure.upstream?.stopReason !== "aborted" &&
+    failure.network === undefined &&
     isRetryableProviderRejection(failure.rejection)
   );
 }
@@ -33,6 +36,14 @@ export function modelFailureMessage(
   failure: ModelFailureInput,
 ): string {
   const name = providerDisplayNames.get(provider) ?? provider;
+  if (failure.network !== undefined) {
+    const reason = {
+      dns: "DNS lookup failed",
+      offline: "this machine has no network route",
+      refused: "the connection was refused",
+    }[failure.network];
+    return `Could not reach ${name}: ${reason}. Check this machine's connection settings.`;
+  }
   if (failure.refusal !== undefined)
     return `${failure.refusal.category}: ${failure.refusal.message}`;
   // Typed limit evidence wins over all SDK/provider wording. Account quota
@@ -67,4 +78,50 @@ export function modelFailureMessage(
   if (failure.rejection?.code === "provider_rejected")
     return `${name} rejected the request (HTTP ${String(failure.rejection.status)}); check your sign-in or choose another model.`;
   return `${name} model request failed; try again.`;
+}
+
+/** Retain only system network codes before Mule discards transport exceptions. */
+export function observeLocalProviderStatus(
+  options?: Parameters<typeof observeProviderStatus>[0],
+) {
+  let network: ModelFailureInput["network"];
+  const upstream = options?.fetch ?? globalThis.fetch;
+  const request = async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ): Promise<Response> => {
+    network = undefined;
+    try {
+      return await upstream(input, init);
+    } catch (cause) {
+      let current = cause;
+      for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+        if ("code" in current) {
+          switch (current.code) {
+            case "ENOTFOUND":
+            case "EAI_AGAIN":
+              network = "dns";
+              break;
+            case "ENETUNREACH":
+            case "EHOSTUNREACH":
+            case "ENETDOWN":
+              network = "offline";
+              break;
+            case "ECONNREFUSED":
+              network = "refused";
+              break;
+          }
+        }
+        current = current.cause;
+      }
+      throw cause;
+    }
+  };
+  return {
+    ...observeProviderStatus({
+      ...options,
+      fetch: Object.assign(request, upstream),
+    }),
+    networkFailure: () => network,
+  };
 }

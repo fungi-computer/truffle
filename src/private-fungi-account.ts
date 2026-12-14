@@ -11,7 +11,7 @@ import {
 } from "node:http";
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import process from "node:process";
 import { dirname, resolve } from "node:path";
 import {
@@ -267,10 +267,26 @@ function openBrowser(url: URL): void {
   launchPlatformBrowser(url);
 }
 
+/** Loopback browser sign-in cannot return from another machine over SSH. */
+export function platformBrowserAvailable(): boolean {
+  if (process.env.SSH_CONNECTION !== undefined) return false;
+  if (process.platform === "darwin") return true;
+  if (
+    process.platform !== "linux" ||
+    !(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)
+  )
+    return false;
+  return (
+    spawnSync("xdg-open", ["--version"], { stdio: "ignore", timeout: 1000 })
+      .status === 0
+  );
+}
+
 /** Hand a Fungi sign-in page to the platform browser; callers show the URL. */
 export function launchPlatformBrowser(url: URL): void {
   if (process.platform !== "darwin" && process.platform !== "linux")
     throw new Error("Fungi OAuth login supports macOS and Linux");
+  if (!platformBrowserAvailable()) return;
   const child = spawn(
     process.platform === "darwin" ? "open" : "xdg-open",
     [url.href],

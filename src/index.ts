@@ -36,6 +36,7 @@ export {
   signInFungiAccountWithDeviceCode,
   type FungiDeviceCode,
   launchPlatformBrowser,
+  platformBrowserAvailable,
   signOutFungiAccount,
   readFungiAccountStatus,
   switchFungiAccountTeam,

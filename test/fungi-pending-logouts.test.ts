@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,22 +10,26 @@ import {
 } from "../src/private-fungi-pending-logouts.js";
 
 it("reports unusable family identity without exposing the token", () => {
-  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const report = vi
+    .spyOn(fs, "appendFileSync")
+    .mockImplementation(() => undefined);
+  syncBuiltinESMExports();
   try {
     expect(
       loginIdentity("https://hub.test", "fixture-opaque-token"),
     ).toBeUndefined();
     expect(report).toHaveBeenCalledOnce();
-    expect(report.mock.calls[0]?.[0]).toBe(
+    expect(report.mock.calls[0]?.[1]).toContain(
       JSON.stringify({
         source: "local-runtime",
         operation: "fungi-account.pending-revoke-identity",
         failureKind: "Error",
         failureTag: "ERR_JWT_INVALID",
-      }),
+      }).slice(1, -1),
     );
   } finally {
     report.mockRestore();
+    syncBuiltinESMExports();
   }
 });
 
@@ -36,7 +42,10 @@ it("retains the latest logout when the private journal fills, reporting oldest e
     userId: "account-a",
     loginId: "latest-login",
   };
-  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const report = vi
+    .spyOn(fs, "appendFileSync")
+    .mockImplementation(() => undefined);
+  syncBuiltinESMExports();
   try {
     for (let index = 0; index < 128; index += 1)
       await journal.remember(
@@ -49,7 +58,7 @@ it("retains the latest logout when the private journal fills, reporting oldest e
     expect(records[0]?.loginId).toBe("old-1");
     expect(records.at(-1)?.loginId).toBe("latest-login");
     expect(report).toHaveBeenCalledOnce();
-    expect(String(report.mock.calls[0]?.[0])).toContain(
+    expect(String(report.mock.calls[0]?.[1])).toContain(
       "pending-logout-evicted",
     );
     expect(
@@ -60,6 +69,7 @@ it("retains the latest logout when the private journal fills, reporting oldest e
     ).toBeLessThan(256 * 1024);
   } finally {
     report.mockRestore();
+    syncBuiltinESMExports();
     await rm(root, { recursive: true, force: true });
   }
 });

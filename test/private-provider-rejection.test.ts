@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import {
   modelFailureMessage,
   modelFailureRetryable,
+  observeLocalProviderStatus,
 } from "../src/private-provider-rejection.js";
 import { openAIAccessToken } from "./openai-fixtures.js";
 
@@ -188,3 +189,35 @@ it("a successful status is not a rejection", async () => {
   await observer.fetch("https://api.openai.com/v1/responses");
   expect(observer.rejection()).toBeUndefined();
 });
+
+it.each([
+  ["ENOTFOUND", "DNS lookup failed"],
+  ["EAI_AGAIN", "DNS lookup failed"],
+  ["ENETUNREACH", "this machine has no network route"],
+  ["ECONNREFUSED", "the connection was refused"],
+])(
+  "a real %s transport failure names its local cause and never retries",
+  async (code, reason) => {
+    const failure = Object.assign(
+      new Error("synthetic secret must not surface"),
+      { code },
+    );
+    const observer = observeLocalProviderStatus({
+      fetch: Object.assign(
+        () => Promise.reject(new TypeError("fetch failed", { cause: failure })),
+        globalThis.fetch,
+      ),
+    });
+    await expect(
+      observer.fetch("https://api.openai.com/v1/models"),
+    ).rejects.toThrow("fetch failed");
+    const evidence = {
+      rejection: observer.rejection(),
+      network: observer.networkFailure(),
+    };
+    expect(modelFailureMessage("openai", evidence)).toBe(
+      `Could not reach OpenAI: ${reason}. Check this machine's connection settings.`,
+    );
+    expect(modelFailureRetryable(evidence)).toBe(false);
+  },
+);

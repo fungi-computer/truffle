@@ -105,3 +105,22 @@ describe("linearAuthInteraction auth_url notice", () => {
     expect(piped.transcript()).toContain("Open sign-in page");
   });
 });
+
+it("without a TTY, manual fallback waits for callback cancellation rather than asking for --provider", async () => {
+  const { cli, transcript } = harness(false);
+  const controller = new AbortController();
+  const answer = linearAuthInteraction(false, cli).prompt({
+    type: "manual_code",
+    message: "Paste redirect",
+    signal: controller.signal,
+  });
+  expect(await Promise.race([answer, Promise.resolve("pending")])).toBe(
+    "pending",
+  );
+  expect(transcript()).toContain("Paste fallback needs a terminal");
+  expect(transcript()).not.toContain("pass --provider");
+  controller.abort();
+  await expect(answer).rejects.toThrow(
+    "callback finished or login was cancelled",
+  );
+});

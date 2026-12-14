@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import {
@@ -191,7 +193,10 @@ it("refuses an explicit signed-out provider with an actionable error before acqu
 });
 
 it("uses another logged-in provider when an earlier login check fails, without exposing its error", async () => {
-  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const report = vi
+    .spyOn(fs, "appendFileSync")
+    .mockImplementation(() => undefined);
+  syncBuiltinESMExports();
   try {
     const models = createModels();
     models.setProvider(anthropicProvider());
@@ -213,12 +218,12 @@ it("uses another logged-in provider when an earlier login check fails, without e
       (await source.effective(null, new AbortController().signal)).providerId,
     ).toBe("openai");
     expect(report).toHaveBeenCalledOnce();
-    expect(report.mock.calls[0]?.[0]).toBe(
+    expect(report.mock.calls[0]?.[1]).toContain(
       JSON.stringify({
         source: "local-runtime",
         operation: "model-default.check-auth",
         failureKind: "Error",
-      }),
+      }).slice(1, -1),
     );
     expect(JSON.stringify(report.mock.calls)).not.toContain(
       "synthetic-private-auth-detail",
@@ -238,6 +243,7 @@ it("uses another logged-in provider when an earlier login check fails, without e
     });
   } finally {
     report.mockRestore();
+    syncBuiltinESMExports();
   }
 });
 

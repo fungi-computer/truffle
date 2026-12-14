@@ -1,4 +1,6 @@
-import * as Redacted from "effect/Redacted";
+import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { ShiitakeError } from "@fungi.computer/session-wire";
 import { privateSqliteFailureCode } from "./private-sqlite-failure.js";
 import { z } from "zod";
@@ -63,10 +65,25 @@ export function localFailureMetadata(
   return { ...metadata, recorderCause, sqliteCause: sqlite };
 }
 
-/** Retain the original Local failure without printing exception or input text. */
-export function logEvent(operation: string, cause: unknown) {
-  globalThis.console.error(
-    JSON.stringify(localFailureMetadata(operation, cause)),
-    Redacted.make(cause),
-  );
+/** Diagnostics stay in a bounded private file, never in the terminal frame. */
+export function logEvent(
+  operation: string,
+  cause: unknown,
+  path = join(homedir(), ".fungi", "logs", "local.jsonl"),
+): boolean {
+  const directory = dirname(path);
+  const line = `${JSON.stringify({ timestamp: new Date().toISOString(), ...localFailureMetadata(operation, cause) })}\n`;
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const current = statSync(path, { throwIfNoEntry: false });
+    if (
+      current !== undefined &&
+      current.size + Buffer.byteLength(line) > 1024 * 1024
+    )
+      renameSync(path, `${path}.1`);
+    appendFileSync(path, line, { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
 }

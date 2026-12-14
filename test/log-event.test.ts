@@ -1,8 +1,8 @@
-import { inspect } from "node:util";
-import * as Redacted from "effect/Redacted";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ShiitakeError } from "@fungi.computer/session-wire";
-import { z } from "zod";
 import { localFailureMetadata, logEvent } from "../src/log-event.js";
 import { encodeServiceLogRecord } from "../src/private-local-service-log.js";
 
@@ -13,32 +13,23 @@ const nested = new Error(`Nested I/O failure ${marker}`);
 const failure = new Error(`Operation failed ${marker}`, { cause: nested });
 
 it.each([failure, marker])(
-  "Local runtime reporter retains the redacted caught value (case %#)",
+  "Local diagnostics stay private and never print to stderr (case %#)",
   (cause) => {
+    const root = mkdtempSync(join(tmpdir(), "local-log-"));
+    const path = join(root, "logs", "local.jsonl");
     const report = vi
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
-    logEvent("fixture.read", cause);
-    expect(report).toHaveBeenCalledOnce();
-    const retained = report.mock.calls
-      .flatMap((args: unknown[]) => args)
-      .filter(Redacted.isRedacted)
-      .map(Redacted.value);
-    expect(retained).toHaveLength(1);
-    expect(retained[0]).toBe(cause);
-    if (retained[0] instanceof Error) {
-      expect(retained[0].cause).toBe(nested);
-      expect(retained[0].stack).toBe(failure.stack);
+    try {
+      expect(logEvent("fixture.read", cause, path)).toBe(true);
+      expect(report).not.toHaveBeenCalled();
+      const line = readFileSync(path, "utf8");
+      expect(JSON.parse(line)).toMatchObject({ operation: "fixture.read" });
+      expect(line).not.toContain(marker);
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-    expect(JSON.stringify(report.mock.calls)).toContain("fixture.read");
-    expect(JSON.stringify(report.mock.calls)).not.toContain(marker);
-    expect(inspect(report.mock.calls, { depth: null })).not.toContain(marker);
-    expect(
-      report.mock.calls
-        .flatMap((args: unknown[]) => args)
-        .map(String)
-        .join(" "),
-    ).not.toContain(marker);
   },
 );
 
@@ -87,14 +78,6 @@ it("logs a recorder failure's typed cause, not its session content", () => {
     failure: { recorderCause: "store:rejected", sqliteCause: "busy" },
   });
   expect(line).not.toContain(privateText);
-  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  logEvent("service.request", rejected);
-  const logged = z.string().parse(report.mock.calls[0]?.[0]);
-  expect(JSON.parse(logged)).toMatchObject({
-    recorderCause: "store:rejected",
-    sqliteCause: "busy",
-  });
-  expect(JSON.stringify(report.mock.calls)).not.toContain(privateText);
 
   const conflict = new ShiitakeError("store", "conflict", privateText);
   const retry = new ShiitakeError(
@@ -158,9 +141,4 @@ it("names the failure by tag or code and never by its message", () => {
     });
     expect(line).not.toContain(secret);
   }
-  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  logEvent("service.request", refused);
-  expect(z.string().parse(report.mock.calls[0]?.[0])).toContain(
-    '"failureTag":"ECONNRESET"',
-  );
 });

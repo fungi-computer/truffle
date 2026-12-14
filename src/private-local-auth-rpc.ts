@@ -13,6 +13,7 @@ import {
 } from "./private-fungi-service-logout.js";
 import {
   LocalAuthRefusal,
+  LocalApiKeyRefusal,
   localAuthInputLimit,
   runLocalAuthCli,
   type LocalAuthResult,
@@ -144,6 +145,12 @@ const localAuthFailureSchema = z.discriminatedUnion("category", [
   }),
   z.strictObject({ category: z.literal("cancelled") }),
   z.strictObject({ category: z.literal("no-key-entered") }),
+  z.strictObject({
+    category: z.literal("api-key-refused"),
+    reason: z.enum(["rejected", "unreachable", "unavailable", "missing"]),
+    provider: z.enum(["OpenAI", "Anthropic"]),
+    status: z.number().int().min(100).max(599).optional(),
+  }),
   z.strictObject({ category: z.literal("prompt-failed") }),
   z.strictObject({ category: z.literal("missing-authorization-code") }),
   z.strictObject({
@@ -176,6 +183,18 @@ function classifyFailure(
 ): LocalAuthFailureCategory {
   if (aborted) return { category: "cancelled" };
   if (cause instanceof LocalAuthRefusal) return { category: "no-key-entered" };
+  if (cause instanceof LocalApiKeyRefusal) {
+    const failure: Extract<
+      LocalAuthFailureCategory,
+      { category: "api-key-refused" }
+    > = {
+      category: "api-key-refused",
+      reason: cause.reason,
+      provider: cause.provider,
+    };
+    if (cause.status !== undefined) failure.status = cause.status;
+    return failure;
+  }
   if (cause instanceof OpenAIIdentityUnavailable)
     return { category: "identity-unavailable", detail: cause.detail };
   if (cause instanceof Error) {
@@ -230,6 +249,12 @@ function failureText(failure: LocalAuthFailureCategory): string {
       return `OpenAI refused the sign-in token exchange (HTTP ${String(failure.status)}).`;
     case "cancelled":
       return "Authentication cancelled";
+    case "api-key-refused":
+      return new LocalApiKeyRefusal(
+        failure.reason,
+        failure.provider,
+        failure.status,
+      ).message;
     case "no-key-entered":
       return new LocalAuthRefusal().message;
     case "prompt-failed":

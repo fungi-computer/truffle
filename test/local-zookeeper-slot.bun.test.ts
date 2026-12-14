@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -71,5 +71,15 @@ test("an installed extension holding compaction_handoff keeps it on the real Loc
   expect(result.roster).toContain("installed-compactor");
   expect(result.roster).not.toContain("zookeeper-compaction");
   expect(result.handoffHolders).toEqual(["installed-compactor"]);
-  expect(stderr).toContain("local-zookeeper-skipped");
+  expect(stderr).not.toContain("local-zookeeper-skipped");
+  const diagnostic = z.object({ operation: z.string() });
+  const records = (
+    await readFile(join(home, ".fungi", "logs", "local.jsonl"), "utf8")
+  )
+    .trim()
+    .split("\n")
+    .map((line) => diagnostic.parse(JSON.parse(line)));
+  expect(records.map((record) => record.operation)).toContain(
+    "local-zookeeper-skipped",
+  );
 });

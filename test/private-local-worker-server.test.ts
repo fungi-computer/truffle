@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { EventEmitter } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -89,8 +91,9 @@ describe("private Local static worker server", () => {
     const closeFailure = new Error("private close data");
     const signals = new EventEmitter();
     const report = vi
-      .spyOn(console, "error")
+      .spyOn(fs, "appendFileSync")
       .mockImplementation(() => undefined);
+    syncBuiltinESMExports();
     try {
       await writeFile(
         join(directory, "workers.json"),
@@ -122,27 +125,30 @@ describe("private Local static worker server", () => {
         name: "AggregateError",
         errors: [outputFailure, closeFailure],
       });
-      expect(report).toHaveBeenCalledWith(
-        JSON.stringify({
-          source: "local-runtime",
-          operation: "worker-server.ready-output",
-          failureKind: "Error",
-        }),
-        expect.anything(),
+      expect(report.mock.calls.map(([, line]) => String(line))).toContainEqual(
+        expect.stringContaining(
+          JSON.stringify({
+            source: "local-runtime",
+            operation: "worker-server.ready-output",
+            failureKind: "Error",
+          }).slice(1, -1),
+        ),
       );
-      expect(report).toHaveBeenCalledWith(
-        JSON.stringify({
-          source: "local-runtime",
-          operation: "worker-server.close",
-          failureKind: "Error",
-        }),
-        expect.anything(),
+      expect(report.mock.calls.map(([, line]) => String(line))).toContainEqual(
+        expect.stringContaining(
+          JSON.stringify({
+            source: "local-runtime",
+            operation: "worker-server.close",
+            failureKind: "Error",
+          }).slice(1, -1),
+        ),
       );
       expect(JSON.stringify(report.mock.calls)).not.toContain("private");
       expect(signals.listenerCount("SIGINT")).toBe(0);
       expect(signals.listenerCount("SIGTERM")).toBe(0);
     } finally {
       report.mockRestore();
+      syncBuiltinESMExports();
       await rm(directory, { recursive: true, force: true });
     }
   });
@@ -154,8 +160,9 @@ describe("private Local static worker server", () => {
     const failure = new Error("private startup data");
     const signals = new EventEmitter();
     const report = vi
-      .spyOn(console, "error")
+      .spyOn(fs, "appendFileSync")
       .mockImplementation(() => undefined);
+    syncBuiltinESMExports();
     try {
       await writeFile(
         join(directory, "workers.json"),
@@ -171,13 +178,14 @@ describe("private Local static worker server", () => {
           () => Promise.reject(failure),
         ),
       ).rejects.toBe(failure);
-      expect(report).toHaveBeenCalledWith(
-        JSON.stringify({
-          source: "local-runtime",
-          operation: "worker-server.opening",
-          failureKind: "Error",
-        }),
-        expect.anything(),
+      expect(report.mock.calls.map(([, line]) => String(line))).toContainEqual(
+        expect.stringContaining(
+          JSON.stringify({
+            source: "local-runtime",
+            operation: "worker-server.opening",
+            failureKind: "Error",
+          }).slice(1, -1),
+        ),
       );
       expect(JSON.stringify(report.mock.calls)).not.toContain(
         "private startup data",
@@ -186,6 +194,7 @@ describe("private Local static worker server", () => {
       expect(signals.listenerCount("SIGTERM")).toBe(0);
     } finally {
       report.mockRestore();
+      syncBuiltinESMExports();
       await rm(directory, { recursive: true, force: true });
     }
   });

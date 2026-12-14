@@ -69,19 +69,20 @@ async function turnFailureFor(reply: () => Response) {
       normalizeContext({
         messages: [{ role: "user", content: "Fixture only", timestamp: 0 }],
       }),
-      { transport: "sse", maxRetries: 0 },
+      { transport: "sse" },
     );
     const result = await stream.result();
     expect(result.stopReason).toBe("error");
     const diagnostic = acquisition.failureReason?.(result);
     const providerError = acquisition.providerError?.(result);
+    const retryable = acquisition.retryable(result);
     expect(diagnostic).not.toContain(bodyMarker);
     expect(diagnostic?.length).toBeLessThanOrEqual(200);
     expect(requests).toEqual(["https://api.openai.com/v1/responses"]);
     // The turn's errorMessage is the safe reason; provider prose is a
     // separate fact handed only to the turn recorder.
     expect(result.errorMessage).toBe(diagnostic);
-    return { result, diagnostic, providerError };
+    return { result, diagnostic, providerError, retryable };
   } finally {
     await acquisition.release();
   }
@@ -167,3 +168,17 @@ it.each(["insufficient_quota", "usage_limit_reached"])(
     expect(isRetryableAssistantError(result)).toBe(false);
   },
 );
+
+it.each([
+  ["ENOTFOUND", "DNS lookup failed"],
+  ["ENETUNREACH", "this machine has no network route"],
+  ["ECONNREFUSED", "the connection was refused"],
+])("Local names %s once and refuses a retry", async (code, reason) => {
+  const { diagnostic, retryable } = await turnFailureFor(() => {
+    throw Object.assign(new Error("synthetic transport detail"), { code });
+  });
+  expect(diagnostic).toBe(
+    `Could not reach OpenAI: ${reason}. Check this machine's connection settings.`,
+  );
+  expect(retryable).toBe(false);
+});

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
 import { describe, expect, it, vi } from "vitest";
 import { LocalExtensionError } from "../src/local-extensions.js";
@@ -1312,8 +1314,9 @@ it.each(["corrupt", "mixed"])(
     };
     let owners = createLocalServiceOwners(openRuntime, root);
     const logged = vi
-      .spyOn(console, "error")
+      .spyOn(fs, "appendFileSync")
       .mockImplementation(() => undefined);
+    syncBuiltinESMExports();
     try {
       await owners.restore();
       expect(opened).toEqual(kind === "corrupt" ? [] : [good]);
@@ -1341,6 +1344,7 @@ it.each(["corrupt", "mixed"])(
     } finally {
       await owners.close();
       logged.mockRestore();
+      syncBuiltinESMExports();
       await rm(root, { recursive: true, force: true });
     }
     expect(closed).toEqual(kind === "corrupt" ? [good] : [good, good]);
@@ -1763,7 +1767,10 @@ describe("an Agent creating an Agent", () => {
       const oldStore = join(local.root, ".fungi", "agents", "local_store_old");
       await mkdir(oldStore, { recursive: true });
       new DatabaseSync(join(oldStore, "agent.sqlite")).close();
-      const log = vi.spyOn(globalThis.console, "error").mockReturnValue();
+      const log = vi
+        .spyOn(fs, "appendFileSync")
+        .mockImplementation(() => undefined);
+      syncBuiltinESMExports();
       try {
         const listed = await local.directory.list(new AbortController().signal);
         expect(
@@ -1781,6 +1788,7 @@ describe("an Agent creating an Agent", () => {
         expect(log).toHaveBeenCalledTimes(1);
       } finally {
         log.mockRestore();
+        syncBuiltinESMExports();
       }
     } finally {
       await local.owners.close();

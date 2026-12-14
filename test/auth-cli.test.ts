@@ -7,16 +7,30 @@ import type {
   Provider,
 } from "@earendil-works/pi-ai";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import { describe, expect, it, vi } from "vitest";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { localLoginProviders } from "../src/local-login.js";
 import { openPrivateModels } from "../src/local-models.js";
 
-import { runLocalAuthCli, type LocalAuthCliOptions } from "../src/auth-cli.js";
+import {
+  runLocalAuthCli,
+  verifyLocalProviderApiKey,
+  type LocalAuthCliOptions,
+} from "../src/auth-cli.js";
+
+beforeEach(() =>
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(new Response(null, { status: 200 }))),
+  ),
+);
+afterEach(() => vi.unstubAllGlobals());
 
 type AuthModels = Pick<
   Models,
-  "checkAuth" | "getProviders" | "login" | "logout"
+  "checkAuth" | "getAuth" | "getProviders" | "login" | "logout"
 >;
 
 function outputHarness() {
@@ -84,6 +98,7 @@ describe("Local auth CLI", () => {
         }),
       };
       const models: AuthModels = {
+        getAuth: () => Promise.resolve(undefined),
         getProviders: () => [
           provider("openai", {
             apiKey: {
@@ -110,6 +125,38 @@ describe("Local auth CLI", () => {
         const { run, stored, notices } = keyLogin(blank);
         await expect(run).rejects.toThrow("No key entered");
         expect(stored).toEqual([]);
+        expect(notices.join("\n")).not.toContain("login complete");
+        expect(notices.join("\n")).not.toContain("fungi login");
+      },
+    );
+
+    it.each([401, 403])(
+      "refuses HTTP %i before saving and caps re-prompts",
+      async (status) => {
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(() => Promise.resolve(new Response(null, { status }))),
+        );
+        const { run, stored, notices } = keyLogin("synthetic-invalid-key");
+        await expect(run).rejects.toThrow(
+          status === 401
+            ? "rejected this API key"
+            : "denied the Models verification request (HTTP 403)",
+        );
+        expect(stored).toEqual([]);
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(notices.join("\n")).not.toContain("fungi login");
+        expect(notices.join("\n")).toContain(
+          "Paste a different key, or press Esc to go back.",
+        );
+        await expect(run).rejects.not.toThrow("fungi login");
+        expect(notices.join("\n")).not.toContain("synthetic-invalid-key");
+        if (status === 403) {
+          expect(notices.join("\n")).toContain(
+            "may lack Models read permission",
+          );
+          expect(notices.join("\n")).not.toContain("rejected this API key");
+        }
         expect(notices.join("\n")).not.toContain("login complete");
       },
     );
@@ -158,6 +205,7 @@ describe("Local auth CLI", () => {
       return providerLogin();
     });
     const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
       getProviders: () => providers,
       checkAuth: vi.fn(),
       login,
@@ -208,6 +256,7 @@ describe("Local auth CLI", () => {
       notify: vi.fn(),
     };
     const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
       getProviders: () => [
         provider("openai", {
           oauth: {
@@ -273,6 +322,7 @@ describe("Local auth CLI", () => {
         },
       );
       const models: AuthModels = {
+        getAuth: () => Promise.resolve(undefined),
         getProviders: () => [
           provider("fixture", {
             oauth: {
@@ -358,6 +408,7 @@ describe("Local auth CLI", () => {
       }),
     };
     const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
       getProviders: () => [
         provider(
           "openai",
@@ -396,6 +447,7 @@ describe("Local auth CLI", () => {
     const harness = outputHarness();
     const login = vi.fn();
     const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
       getProviders: () => [
         provider("ambient", {
           apiKey: { name: "Environment", resolve: noAuth },
@@ -427,6 +479,7 @@ describe("Local auth CLI", () => {
       ),
     );
     const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
       getProviders: () => [
         provider("ready", {
           oauth: {
@@ -479,6 +532,7 @@ describe("Local auth CLI", () => {
     const logout = vi.fn(() => Promise.resolve());
     const prompted = vi.fn();
     const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
       getProviders: () => [
         provider("first", { apiKey: { name: "First", resolve: noAuth } }),
         provider("second", { apiKey: { name: "Second", resolve: noAuth } }),
@@ -521,6 +575,7 @@ describe("Local auth CLI", () => {
   it("limits status to an explicitly selected provider", async () => {
     const checkAuth = vi.fn(() => Promise.resolve(undefined));
     const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
       getProviders: () => [
         provider("first", {
           apiKey: { name: "First", resolve: noAuth },
@@ -583,6 +638,7 @@ describe("Local auth CLI", () => {
       return oauthCredential();
     };
     const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
       getProviders: () => [
         provider("synthetic", {
           oauth: {
@@ -635,6 +691,7 @@ describe("Local auth CLI", () => {
       notify: vi.fn(),
     };
     const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
       getProviders: () => [
         provider("synthetic", {
           apiKey: {
@@ -669,6 +726,7 @@ it("CLI offers OpenAI methods in the same registry order as /login", async () =>
   ]);
   const prompts: unknown[] = [];
   const models: AuthModels = {
+    getAuth: () => Promise.resolve(undefined),
     getProviders: () => providers,
     checkAuth: noAuth,
     login: () => Promise.resolve(apiKeyCredential()),
@@ -693,4 +751,85 @@ it("CLI offers OpenAI methods in the same registry order as /login", async () =>
       })),
     }),
   ]);
+});
+
+for (const actual of [openaiProvider(), anthropicProvider()]) {
+  for (const proxy of [false, true]) {
+    it(`verifies ${actual.id} against its maintained catalog path (proxy=${String(proxy)})`, async () => {
+      const registered = proxy
+        ? { ...actual, baseUrl: `https://gateway.invalid/${actual.id}/` }
+        : actual;
+      const models: AuthModels = {
+        getProviders: () => [registered],
+        getAuth: () => Promise.resolve({ auth: { apiKey: "synthetic-key" } }),
+        checkAuth: vi.fn(),
+        login: vi.fn(),
+        logout: vi.fn(),
+      };
+      await verifyLocalProviderApiKey(models, registered.id);
+      const call = vi.mocked(fetch).mock.calls[0];
+      const input = call?.[0];
+      const url =
+        input instanceof Request
+          ? input.url
+          : input instanceof URL
+            ? input.href
+            : input;
+      expect(url).toBe(
+        proxy
+          ? `https://gateway.invalid/${actual.id}/${actual.id === "anthropic" ? "v1/" : ""}models`
+          : `https://api.${actual.id}.com/v1/models`,
+      );
+      expect(call?.[1]?.headers).toEqual(
+        actual.id === "anthropic"
+          ? { "x-api-key": "synthetic-key", "anthropic-version": "2023-06-01" }
+          : { Authorization: "Bearer synthetic-key" },
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+  }
+}
+
+it("cancels the saved-key verification when its view closes", async () => {
+  const controller = new AbortController(),
+    entered = Promise.withResolvers<undefined>();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const signal = init?.signal;
+      if (signal === undefined || signal === null)
+        throw new Error("Verification did not forward its signal");
+      entered.resolve(undefined);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            const cause: unknown = signal.reason;
+            reject(
+              cause instanceof Error
+                ? cause
+                : new Error("Verification aborted"),
+            );
+          },
+          { once: true },
+        );
+      });
+    }),
+  );
+  const models: AuthModels = {
+    getProviders: () => [openaiProvider()],
+    getAuth: () => Promise.resolve({ auth: { apiKey: "synthetic-key" } }),
+    checkAuth: vi.fn(),
+    login: vi.fn(),
+    logout: vi.fn(),
+  };
+  const pending = verifyLocalProviderApiKey(
+    models,
+    "openai",
+    controller.signal,
+  );
+  await entered.promise;
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

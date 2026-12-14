@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -254,7 +256,10 @@ it("signs out locally even when a Computer detach remains unconfirmed", async ()
 
 it("logout offline still removes the login and reports revocation unconfirmed", async () => {
   await saveLogin("https://hub.test");
-  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const report = vi
+    .spyOn(fs, "appendFileSync")
+    .mockImplementation(() => undefined);
+  syncBuiltinESMExports();
   try {
     expect(
       await signOutFungiAccount("https://hub.test", {
@@ -263,18 +268,19 @@ it("logout offline still removes the login and reports revocation unconfirmed", 
       }),
     ).toMatchObject({ kind: "removed" });
     expect(report).toHaveBeenCalledTimes(4);
-    const event = String(report.mock.calls[1]?.[0]);
-    expect(event).toBe(
+    const event = String(report.mock.calls[1]?.[1]);
+    expect(event).toContain(
       JSON.stringify({
         source: "local-runtime",
         operation: "fungi-account.revoke",
         failureKind: "Error",
         failureTag: "FungiMcpUnreachableError",
-      }),
+      }).slice(1, -1),
     );
     expect(event).not.toContain("fetch failed");
   } finally {
     report.mockRestore();
+    syncBuiltinESMExports();
   }
   expect(await readFungiAccountStatus({ credentialPath })).toBeUndefined();
 });

@@ -28,6 +28,29 @@ export function linearAuthInteraction(
 ): AuthInteraction {
   return {
     async prompt(prompt) {
+      if (!interactive && prompt.type === "manual_code") {
+        cli.info(
+          "Paste fallback needs a terminal. Waiting up to 2 minutes for the browser callback…",
+        );
+        const deadline = AbortSignal.timeout(120_000);
+        const signal =
+          prompt.signal === undefined
+            ? deadline
+            : AbortSignal.any([prompt.signal, deadline]);
+        return new Promise<string>((_resolve, reject) => {
+          const abort = () => {
+            reject(
+              new Error(
+                deadline.aborted
+                  ? "Browser sign-in timed out. Run fungi login to try again."
+                  : "Browser callback finished or login was cancelled.",
+              ),
+            );
+          };
+          if (signal.aborted) abort();
+          else signal.addEventListener("abort", abort, { once: true });
+        });
+      }
       if (!interactive)
         throw new Error(
           "This choice needs an interactive terminal; pass --provider <id> instead. No credentials were changed.",
@@ -50,7 +73,15 @@ export function linearAuthInteraction(
             return choice;
           }),
         });
-      } else if (prompt.type === "secret" || prompt.type === "manual_code") {
+      } else if (prompt.type === "secret") {
+        answer = await cli.password({
+          ...options,
+          validate: (value) =>
+            (value ?? "").trim() === ""
+              ? "Enter a key, or press Esc to go back."
+              : undefined,
+        });
+      } else if (prompt.type === "manual_code") {
         answer = await cli.password(options);
       } else {
         const textOptions: TextOptions = { ...options };
@@ -58,7 +89,8 @@ export function linearAuthInteraction(
           textOptions.placeholder = prompt.placeholder;
         answer = await cli.text(textOptions);
       }
-      if (isCancel(answer)) throw new Error("Login cancelled.");
+      if (isCancel(answer))
+        throw new DOMException("Login cancelled.", "AbortError");
       return answer;
     },
     notify(event: NotifiedEvent) {

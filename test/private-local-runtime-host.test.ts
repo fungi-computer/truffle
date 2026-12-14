@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import type { SimpleStreamOptions } from "@fungi.computer/mule/effect";
 import { fauxModel } from "@fungi.computer/mule/testing";
 import {
@@ -871,8 +873,9 @@ describe("private local RuntimeHost", () => {
   it("rearms after a failed pending-work read and leaves healthy idle owners quiet", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const diagnostic = vi
-      .spyOn(console, "error")
+      .spyOn(fs, "appendFileSync")
       .mockImplementation(() => undefined);
+    syncBuiltinESMExports();
     const runtime = createPrivateLocalRuntimeHost();
     let reconciliations = 0;
     const handle = await runtime.bind({
@@ -891,13 +894,16 @@ describe("private local RuntimeHost", () => {
         () => vi.getTimerCount() === 1,
         "Failed read lost its recovery wake",
       );
-      expect(diagnostic).toHaveBeenCalledWith(
-        JSON.stringify({
-          source: "local-runtime",
-          operation: "shiitake_reconciliation_failed",
-          failureKind: "Error",
-        }),
-        expect.anything(),
+      expect(
+        diagnostic.mock.calls.map(([, line]) => String(line)),
+      ).toContainEqual(
+        expect.stringContaining(
+          JSON.stringify({
+            source: "local-runtime",
+            operation: "shiitake_reconciliation_failed",
+            failureKind: "Error",
+          }).slice(1, -1),
+        ),
       );
       await vi.advanceTimersByTimeAsync(5_000);
       await waitFor(() => reconciliations === 2, "Failed read did not recover");
@@ -906,6 +912,7 @@ describe("private local RuntimeHost", () => {
     } finally {
       await handle.close();
       diagnostic.mockRestore();
+      syncBuiltinESMExports();
       vi.useRealTimers();
     }
   });
@@ -913,8 +920,9 @@ describe("private local RuntimeHost", () => {
   it("recovers a failed native claim without another prompt or model replay", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const diagnostic = vi
-      .spyOn(console, "error")
+      .spyOn(fs, "appendFileSync")
       .mockImplementation(() => undefined);
+    syncBuiltinESMExports();
     const database = new DatabaseSync(":memory:");
     const faux = fauxModel([]);
     faux.setResponses([fauxAssistantMessage("Recovered once")]);
@@ -984,14 +992,17 @@ describe("private local RuntimeHost", () => {
       await immediate();
       expect(vi.getTimerCount()).toBe(0);
       expect(faux.state.callCount).toBe(1);
-      expect(diagnostic).toHaveBeenCalledWith(
-        JSON.stringify({
-          source: "local-runtime",
-          operation: "shiitake_reconciliation_failed",
-          failureKind: "Error",
-          failureTag: "runtime:rejected",
-        }),
-        expect.anything(),
+      expect(
+        diagnostic.mock.calls.map(([, line]) => String(line)),
+      ).toContainEqual(
+        expect.stringContaining(
+          JSON.stringify({
+            source: "local-runtime",
+            operation: "shiitake_reconciliation_failed",
+            failureKind: "Error",
+            failureTag: "runtime:rejected",
+          }).slice(1, -1),
+        ),
       );
       // Runtime Core retains the original failure for close, even after recovery.
       const closing = agent;
@@ -1003,6 +1014,7 @@ describe("private local RuntimeHost", () => {
       // Restore the clock first: a rejected close must not leak fake timers.
       vi.useRealTimers();
       diagnostic.mockRestore();
+      syncBuiltinESMExports();
       await agent?.close();
       database.close();
     }

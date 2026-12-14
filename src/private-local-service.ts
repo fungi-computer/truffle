@@ -38,7 +38,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { readInstalledLocalClientBuildId } from "./private-local-client-version.js";
-import { nativePackageStartupError } from "./private-local-native-install-error.js";
 export { readInstalledLocalClientBuildId } from "./private-local-client-version.js";
 export { privateLocalServiceVersion } from "./private-local-service-discovery.js";
 import {
@@ -462,7 +461,12 @@ export function createPrivateLocalServiceManager(
               throw cause;
             },
           );
-          if (refusal === "native-package") throw nativePackageStartupError();
+          if (refusal !== undefined) {
+            const parsed = z
+              .strictObject({ message: z.string().min(1).max(4096) })
+              .parse(JSON.parse(refusal));
+            throw new Error(parsed.message);
+          }
           throw new Error("Local service exited before its handshake");
         }
         await delay(100, undefined, { signal: request.signal });

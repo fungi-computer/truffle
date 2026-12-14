@@ -125,6 +125,7 @@ test("a blank API key answered through the real runner arrives as plain 'No key 
   assert.ok(openai);
   const stored: string[] = [];
   const models: LocalAuthModels = {
+    getAuth: () => Promise.resolve(undefined),
     getProviders: () => [openai],
     checkAuth: () => Promise.resolve(undefined),
     login: async (_id, _type, interaction) => {
@@ -621,3 +622,65 @@ test("the TUI's /login through the real service sees and signs in an extension's
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test.each([401, 403])(
+  "API-key HTTP %i crosses the service with its safe cause and never persists",
+  async (status) => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => new Response(null, { status }),
+    });
+    const original = (await openPrivateModels())
+      .getProviders()
+      .find((one) => one.id === "openai");
+    if (original?.auth.apiKey?.login === undefined)
+      throw new Error("Missing fixture key login");
+    const provider = {
+      ...original,
+      baseUrl: server.url.href.replace(/\/$/u, ""),
+    };
+    let stored = false;
+    const models: LocalAuthModels = {
+      getAuth: () => Promise.resolve(undefined),
+      getProviders: () => [provider],
+      checkAuth: () => Promise.resolve(undefined),
+      logout: () => Promise.resolve(),
+      login: async (_id, _type, interaction) => {
+        if (provider.auth.apiKey?.login === undefined)
+          throw new Error("Missing fixture key login");
+        const credential = await provider.auth.apiKey.login({
+          ...interaction,
+          signal: interaction.signal ?? new AbortController().signal,
+        });
+        stored = true;
+        return credential;
+      },
+    };
+    try {
+      await withService(
+        (args, options) => runLocalAuthCli(args, { ...options, models }),
+        async (manager) => {
+          await assert.rejects(
+            manager.auth(
+              { command: "login", provider: "openai", authType: "api_key" },
+              {
+                prompt: () => Promise.resolve("synthetic-invalid-key"),
+                notify: () => undefined,
+              },
+            ),
+            (cause: unknown) =>
+              cause instanceof Error &&
+              cause.message ===
+                (status === 401
+                  ? "OpenAI rejected this API key (HTTP 401)."
+                  : "OpenAI denied the Models verification request (HTTP 403). This key may lack Models read permission; it is not verified."),
+          );
+          assert.equal(stored, false);
+        },
+      );
+    } finally {
+      await server.stop(true);
+    }
+  },
+);

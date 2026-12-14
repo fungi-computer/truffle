@@ -141,6 +141,7 @@ it("keeps the auth CLI's delayed installation identity with its selected root", 
   const catalog = await openPrivateModels(a.credentialPath);
   let loggedIn = false;
   const models: NonNullable<LocalAuthCliOptions["models"]> = {
+    getAuth: () => Promise.resolve(undefined),
     getProviders: () => catalog.getProviders(),
     checkAuth: () => Promise.resolve(undefined),
     logout: () => Promise.resolve(),

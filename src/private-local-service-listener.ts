@@ -28,6 +28,7 @@ import {
 } from "./private-local-containment.js";
 import { type NativePayloadStaging } from "./private-local-native-staging.js";
 import { nativePackageStartupError } from "./private-local-native-install-error.js";
+import { UnsafeNativePayload } from "./private-local-sandbox-policy.js";
 import { LocalBwrapUnavailable } from "./private-local-bwrap.js";
 import { writeFileSync } from "node:fs";
 import { PrivateLocalAuthTarget } from "./private-local-auth-rpc.js";
@@ -456,22 +457,36 @@ export async function runPrivateLocalService(
       // runs. Everywhere else a missing or invalid package refuses startup.
       native = stageNativeForHost(directory);
     } catch (cause) {
-      if (cause instanceof LocalBwrapUnavailable) {
+      if (
+        cause instanceof LocalBwrapUnavailable ||
+        cause instanceof UnsafeNativePayload
+      ) {
         // A detached child has no stderr. Only this classified startup refusal
         // crosses to the starting client; never export arbitrary exception text.
         const marker = process.env.FUNGI_NATIVE_STARTUP_REFUSAL;
         if (marker !== undefined) {
           try {
-            writeFileSync(marker, "native-package", {
-              flag: "wx",
-              mode: 0o600,
-            });
+            writeFileSync(
+              marker,
+              JSON.stringify({
+                message:
+                  cause instanceof LocalBwrapUnavailable
+                    ? nativePackageStartupError(cause).message
+                    : cause.message,
+              }),
+              {
+                flag: "wx",
+                mode: 0o600,
+              },
+            );
           } catch (reportFailure) {
             // A broken report channel cannot replace the native refusal.
             logEvent("service-listener.native-refusal-report", reportFailure);
           }
         }
-        throw nativePackageStartupError(cause);
+        throw cause instanceof LocalBwrapUnavailable
+          ? nativePackageStartupError(cause)
+          : cause;
       }
       throw cause;
     }

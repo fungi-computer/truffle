@@ -25,7 +25,7 @@ export { maximumCredentialStringLength as localAuthInputLimit } from "./private-
 
 export type LocalAuthModels = Pick<
   Models,
-  "checkAuth" | "getProviders" | "login" | "logout"
+  "checkAuth" | "getAuth" | "getProviders" | "login" | "logout"
 >;
 
 /** Typed provider configuration returned to local status callers. */
@@ -181,6 +181,7 @@ function interactionFor(
   // Taken from the flow's first choice when it offers it; otherwise the person
   // is asked. Unlike `method`, never a refusal.
   preferredMethod?: string,
+  verifyKey?: (key: string) => Promise<void>,
 ): AuthInteraction {
   let methodOverride = method;
   let preferred = preferredMethod;
@@ -208,17 +209,33 @@ function interactionFor(
         prompt.signal === undefined
           ? signal
           : AbortSignal.any([signal, prompt.signal]);
-      const answer = await (
-        supplied ?? terminalInteraction(input, output)
-      ).prompt({
-        ...prompt,
-        signal: promptSignal,
-      });
-      // A blank key would be stored as a credential and report success while
-      // every model call then fails; refuse it where the key is read.
-      if (prompt.type === "secret" && answer.trim() === "")
-        throw new LocalAuthRefusal();
-      return answer;
+      const interaction = supplied ?? terminalInteraction(input, output);
+      for (let attempt = 0; ; attempt++) {
+        const answer = await interaction.prompt({
+          ...prompt,
+          signal: promptSignal,
+        });
+        if (prompt.type === "secret" && answer.trim() === "")
+          throw new LocalAuthRefusal();
+        try {
+          if (prompt.type === "secret" && verifyKey !== undefined)
+            await verifyKey(answer);
+          return answer;
+        } catch (cause) {
+          if (!(cause instanceof LocalApiKeyRefusal) || attempt === 2)
+            throw cause;
+          const retry =
+            cause.reason === "rejected" ||
+            cause.status === 403 ||
+            cause.reason === "missing"
+              ? "Paste a different key, or press Esc to go back."
+              : "Try again, or press Esc to go back.";
+          interaction.notify({
+            type: "info",
+            message: `${cause.message} ${retry}`,
+          });
+        }
+      }
     },
     notify: (event) => {
       const augmented =
@@ -356,6 +373,9 @@ async function login(
     command.method,
     signInLabel,
     sshCopyCode ? "copy_code" : undefined,
+    authType === "api_key"
+      ? (key) => verifyLocalApiKey(provider, key, signal)
+      : undefined,
   );
   // Sign in with ChatGPT needs a stable installation UUID in its authorize
   // URL (`ext_agent_host_id`) and shows `agentName` on OpenAI's consent page
@@ -376,6 +396,92 @@ async function login(
     await models.login(provider.id, authType, interaction);
   }
   writeMessage(output, supplied, `${signInLabel} login complete.`);
+}
+
+/** Fixed, secret-free validation failure, safe across CLI and service boundaries. */
+export class LocalApiKeyRefusal extends Error {
+  override readonly name = "LocalApiKeyRefusal";
+  constructor(
+    readonly reason: "rejected" | "unreachable" | "unavailable" | "missing",
+    readonly provider: "OpenAI" | "Anthropic",
+    readonly status?: number,
+    options?: ErrorOptions,
+  ) {
+    super(
+      reason === "rejected"
+        ? `${provider} rejected this API key (HTTP ${String(status)}).`
+        : reason === "unreachable"
+          ? `Could not reach ${provider} to check the API key.`
+          : reason === "missing"
+            ? `No ${provider} API key could be resolved.`
+            : status === 403
+              ? `${provider} denied the Models verification request (HTTP 403). This key may lack Models read permission; it is not verified.`
+              : `${provider} could not check the API key (HTTP ${String(status)}).`,
+      options,
+    );
+  }
+}
+
+/** A bounded authenticated catalog request; no model generation or response body. */
+async function verifyLocalApiKey(
+  provider: Pick<Provider, "id" | "name" | "baseUrl">,
+  key: string,
+  signal?: AbortSignal,
+  request: typeof fetch = globalThis.fetch,
+): Promise<void> {
+  // These providers expose a documented, free authenticated models endpoint.
+  // Other providers keep their own setup contract; presence must not be called verified.
+  if (provider.id !== "openai" && provider.id !== "anthropic") return;
+  const name = provider.id === "openai" ? "OpenAI" : "Anthropic";
+  const deadline = AbortSignal.timeout(5000);
+  let response: Response;
+  try {
+    const base =
+      provider.baseUrl ??
+      (provider.id === "openai"
+        ? "https://api.openai.com/v1"
+        : "https://api.anthropic.com");
+    response = await request(
+      new URL(
+        provider.id === "anthropic" ? "v1/models" : "models",
+        base.endsWith("/") ? base : `${base}/`,
+      ),
+      {
+        headers:
+          provider.id === "anthropic"
+            ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
+            : { Authorization: `Bearer ${key}` },
+        signal:
+          signal === undefined ? deadline : AbortSignal.any([signal, deadline]),
+        redirect: "error",
+      },
+    );
+  } catch (cause) {
+    signal?.throwIfAborted();
+    throw new LocalApiKeyRefusal("unreachable", name, undefined, { cause });
+  }
+  await response.body?.cancel();
+  if (response.status === 401)
+    throw new LocalApiKeyRefusal("rejected", name, response.status);
+  // A 403 can deny Models access to an otherwise usable restricted key.
+  if (!response.ok)
+    throw new LocalApiKeyRefusal("unavailable", name, response.status);
+}
+
+/** Verify the effective key, including Pi's ambient credential resolution. */
+export async function verifyLocalProviderApiKey(
+  models: LocalAuthModels,
+  providerId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const provider = models.getProviders().find((one) => one.id === providerId);
+  const resolved = await models.getAuth(providerId);
+  if (provider === undefined || resolved?.auth.apiKey === undefined)
+    throw new LocalApiKeyRefusal(
+      "missing",
+      providerId === "openai" ? "OpenAI" : "Anthropic",
+    );
+  await verifyLocalApiKey(provider, resolved.auth.apiKey, signal);
 }
 
 const credentialLabel = { oauth: "subscription", api_key: "API key" } as const;

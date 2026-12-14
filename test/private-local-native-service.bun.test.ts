@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import {
   access,
+  chmod,
   copyFile,
   mkdir,
   mkdtemp,
@@ -370,4 +371,24 @@ it.skipIf(process.platform !== "linux")(
     }
   },
   30_000,
+);
+
+it.skipIf(process.platform !== "linux")(
+  "startup names an unsafe runtime directory instead of a handshake failure",
+  async () => {
+    const fixture = await isolatedInstall();
+    try {
+      await chmod(fixture.runtime, 0o755);
+      const manager = createPrivateLocalServiceManager({
+        directory: fixture.directory,
+        home: fixture.configRoot.home,
+      });
+      await assert.rejects(
+        manager.start(),
+        /XDG_RUNTIME_DIR must be a private directory owned by this user\./u,
+      );
+    } finally {
+      await fixture.close();
+    }
+  },
 );

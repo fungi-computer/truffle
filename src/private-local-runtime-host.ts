@@ -2,7 +2,6 @@ import type { OutstandingDelegation } from "@fungi.computer/shiitake/fleet";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
-  observeProviderStatus,
   normalizeModel,
   decodeProviderData,
   type ProviderRejection,
@@ -12,6 +11,7 @@ import type { SimpleStreamOptions as PiOptions } from "@earendil-works/pi-ai";
 import {
   modelFailureMessage,
   modelFailureRetryable,
+  observeLocalProviderStatus,
 } from "./private-provider-rejection.js";
 import { logEvent } from "./log-event.js";
 import { localArchiveHandoff } from "./local-archive-handoff.js";
@@ -1170,10 +1170,10 @@ export function createPrivateLocalModelSource(
             const startedAt = Date.now();
             modelFailure = undefined;
             let lastPartial: AssistantMessage | undefined;
-            const streamOptions = { ...options };
+            const streamOptions = { ...options, maxRetries: 0 };
             const reasoning = options?.reasoning ?? selectedReasoning;
             if (reasoning !== undefined) streamOptions.reasoning = reasoning;
-            const provider = observeProviderStatus(streamOptions);
+            const provider = observeLocalProviderStatus(streamOptions);
             const events = createAssistantMessageEventStream();
             const failure = (
               aborted: boolean,
@@ -1189,6 +1189,7 @@ export function createPrivateLocalModelSource(
                 refusal: turn.refusal(),
                 upstream: upstream ?? partial,
                 rejection: provider.rejection(upstream),
+                network: provider.networkFailure(),
               };
               const message =
                 cause === undefined

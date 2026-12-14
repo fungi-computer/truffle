@@ -1,5 +1,20 @@
 # @fungi.computer/truffle
 
+## 0.24.27
+
+### Patch Changes
+
+- Changes since 0.24.26:
+
+  - fix: distinguish setup interrupts from back navigation
+  - fix: explain terminal login and local service failures
+  - fix: clarify key permissions and remove terminal art
+  - fix: use each providers catalog endpoint for key checks
+  - fix: keep terminal sign-in honest and setup recoverable
+
+- Updated dependencies
+  - @fungi.computer/lantern@0.4.4
+
 ## 0.24.26
 
 ### Patch Changes
