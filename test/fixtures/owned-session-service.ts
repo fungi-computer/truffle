@@ -1,3 +1,4 @@
+import { capturePrivateLocalConfigRoot } from "../../src/private-local-config-root.js";
 // The real Local service listener, owning one Shiitake Agent store, run as its
 // own process. In "hang" mode the Agent's close never settles, so SIGTERM
 // starts a drain that cannot finish: the shape of client-surfaces-v1-68.
@@ -33,7 +34,10 @@ await runPrivateLocalService(await serviceDirectory(directory), async () => {
   if (mode === "hang-command") {
     // A command the Agent started: its own process group, recorded for a stop.
     const root = dirname(databasePath);
-    await createPrivateLocalComputerProcesses(root, process.env.HOME)
+    await createPrivateLocalComputerProcesses(
+      root,
+      capturePrivateLocalConfigRoot(),
+    )
       .scope("fixture")
       .start(
         { kind: "shell", command: "sleep 600" },

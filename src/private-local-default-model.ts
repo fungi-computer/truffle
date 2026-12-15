@@ -1,6 +1,10 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import type { Api, AuthCheck, Model, Models } from "@earendil-works/pi-ai";
 import { type ModelPreference } from "@fungi.computer/session-wire/model-preference";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 
 /** One model offered by a signed-in or configured provider, as a provider/model address. */
 export type OfferedLocalModel = Readonly<{ address: string; name: string }>;
@@ -10,9 +14,11 @@ async function offeredCatalog(
   models: Models,
   providerId: string,
   signal: AbortSignal,
+  configRoot: PrivateLocalConfigRoot,
 ): Promise<
   Readonly<{ catalog: readonly Model<Api>[]; auth: AuthCheck }> | undefined
 > {
+  const logEvent = createLocalFailureLogger(configRoot);
   signal.throwIfAborted();
   let auth: AuthCheck | undefined;
   try {
@@ -66,6 +72,7 @@ function midTierModel(catalog: readonly Model<Api>[]): Model<Api> | undefined {
 export async function defaultLocalModel(
   models: Models,
   signal: AbortSignal,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<ModelPreference | null> {
   const providers = models.getProviders();
   const ordered = [
@@ -73,7 +80,12 @@ export async function defaultLocalModel(
     ...providers.filter(({ id }) => id !== "fungi"),
   ];
   for (const provider of ordered) {
-    const offered = await offeredCatalog(models, provider.id, signal);
+    const offered = await offeredCatalog(
+      models,
+      provider.id,
+      signal,
+      configRoot,
+    );
     if (offered === undefined) continue;
     const { catalog, auth } = offered;
     const subscriptionDefault =
@@ -98,10 +110,16 @@ export async function defaultLocalModel(
 export async function listOfferedLocalModels(
   models: Models,
   signal: AbortSignal,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<readonly OfferedLocalModel[]> {
   const offered: OfferedLocalModel[] = [];
   for (const provider of models.getProviders()) {
-    const available = await offeredCatalog(models, provider.id, signal);
+    const available = await offeredCatalog(
+      models,
+      provider.id,
+      signal,
+      configRoot,
+    );
     for (const model of available?.catalog ?? [])
       offered.push({ address: `${provider.id}/${model.id}`, name: model.name });
   }

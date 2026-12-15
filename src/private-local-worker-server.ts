@@ -1,4 +1,4 @@
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import {
   capturePrivateLocalConfigRoot,
   type PrivateLocalConfigRoot,
@@ -87,6 +87,7 @@ async function readWorkers(
       configured = {
         ...configured,
         fungiMcp: readFungiMcpSelection(fungiMcp, {
+          configRoot,
           credentialPath: configRoot.credentialPath,
         }),
       };
@@ -123,6 +124,7 @@ export async function runPrivateLocalWorkerServer(
   },
 ): Promise<void> {
   const root = capturePrivateLocalConfigRoot(io.home);
+  const logEvent = createLocalFailureLogger(root);
   const workers = await readWorkers(workersFile, io.cwd, root);
   const stdout = io.stdout ?? process.stdout;
   const signals = io.signals ?? process;

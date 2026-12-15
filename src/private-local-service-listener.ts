@@ -1,8 +1,4 @@
-import {
-  localFailureMetadata,
-  logEvent,
-  createLocalFailureLogger,
-} from "./log-event.js";
+import { localFailureMetadata, createLocalFailureLogger } from "./log-event.js";
 import type { LocalModelStreamObserver } from "./private-local-service-trace.js";
 import { bodyLimit } from "hono/body-limit";
 import { ShiitakeError } from "@fungi.computer/session-wire";
@@ -97,7 +93,9 @@ export function createPrivateLocalServiceShutdown(input: {
   removeRecord: () => Promise<void>;
   releaseOwner: () => Promise<void>;
 }) {
-  const reportFailure = input.reportFailure ?? logEvent;
+  const reportFailure =
+    input.reportFailure ??
+    createLocalFailureLogger(capturePrivateLocalConfigRoot());
   let draining: Promise<void> | undefined;
   let finishing: Promise<void> | undefined;
   let phase: ServiceDrainPhase = "active";
@@ -193,7 +191,11 @@ export async function runPrivateLocalService(
   const startedAt = await readOwnProcessStart();
   const release = await acquireServiceLock(directory, "owner");
   // A crashed predecessor never ran its drain; its command groups are orphans.
-  const endedCommands = await reapOrphanedProcessGroups(root.home);
+  const endedCommands = await reapOrphanedProcessGroups(
+    root.home,
+    undefined,
+    root,
+  );
   const serviceId = localServiceIds.service.generate();
   const version = privateLocalServiceVersion();
   const jsc = await import("bun:jsc");
@@ -523,7 +525,7 @@ export async function runPrivateLocalService(
           }),
     );
     app.get(`${prefix}/models`, async (context) =>
-      context.json(await listModels(root.credentialPath)),
+      context.json(await listModels(root.credentialPath, { configRoot: root })),
     );
     app.post(
       `${prefix}/mesh/join`,
@@ -532,6 +534,7 @@ export async function runPrivateLocalService(
         const enrolled = await enrollPrivateLocalMesh(
           localMeshJoinSchema.parse(await context.req.json()),
           {
+            configRoot: root,
             credentialPath: root.credentialPath,
             signal: context.req.raw.signal,
             account: createLocalMachineEnrollmentAccount(root.credentialPath),
@@ -545,10 +548,14 @@ export async function runPrivateLocalService(
     app.post(`${prefix}/discover`, async (context) => {
       const input = discoverRequestSchema.parse(await context.req.json());
       return context.json(
-        await readPrivateLocalSessionDiscovery(input.invocationRoot, {
-          signal: context.req.raw.signal,
-          archived: input.archived,
-        }),
+        await readPrivateLocalSessionDiscovery(
+          input.invocationRoot,
+          {
+            signal: context.req.raw.signal,
+            archived: input.archived,
+          },
+          root,
+        ),
       );
     });
     app.post(
@@ -716,12 +723,14 @@ export async function runPrivateLocalService(
             (argv, options) =>
               runAuth(argv, {
                 ...options,
+                configRoot: root,
                 credentialPath: root.credentialPath,
               }),
             async (request) => {
               if (request.credentialPath !== root.credentialPath)
                 throw new Error("Fungi account belongs to another Local home");
               return await signOutOwnedFungiAccount(request.endpoint, {
+                configRoot: root,
                 credentialPath: root.credentialPath,
               });
             },

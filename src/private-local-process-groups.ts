@@ -1,8 +1,12 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import { promisify } from "node:util";
 import {
   readProcessStart,
@@ -144,7 +148,9 @@ function signalGroup(groupId: number, signal: "SIGKILL"): void {
 export async function reapOrphanedProcessGroups(
   home: string,
   owner?: Readonly<{ pid: number; startedAt: string }>,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(home),
 ): Promise<number> {
+  const logEvent = createLocalFailureLogger(configRoot);
   let names: string[];
   try {
     names = await readdir(directory(home));
@@ -180,7 +186,7 @@ export async function reapOrphanedProcessGroups(
     // must be the recorded one.
     if (leader.kind !== "running" || leader.start === record.leaderStart) {
       signalGroup(record.groupId, "SIGKILL");
-      await signalSession(record.groupId, "KILL");
+      await signalSession(record.groupId, "KILL", configRoot);
       reaped += 1;
     }
     await rm(path, { force: true });

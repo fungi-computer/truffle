@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { resolveDefaultCredentialPath } from "./private-file-credential-store.js";
@@ -11,12 +12,15 @@ import { resolveDefaultCredentialPath } from "./private-file-credential-store.js
  * PATH remains the existing per-client/per-Session choice. Neither this value
  * nor an exec child inherits the rest of the host environment.
  */
-export type PrivateLocalConfigRoot = Readonly<{
-  home: string;
-  credentialPath: string;
-  serviceDirectory: string;
-  logDirectory: string;
-}>;
+export const privateLocalConfigRootSchema = z.strictObject({
+  home: z.string(),
+  credentialPath: z.string(),
+  serviceDirectory: z.string(),
+  logDirectory: z.string(),
+});
+export type PrivateLocalConfigRoot = Readonly<
+  z.infer<typeof privateLocalConfigRootSchema>
+>;
 
 /**
  * Select paths without reading credentials, creating directories or starting a

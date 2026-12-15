@@ -1,3 +1,4 @@
+import { FungiDeviceCodeExpired } from "./private-fungi-auth-error.js";
 import type {
   AuthInteraction,
   AuthPrompt,
@@ -146,6 +147,7 @@ const localAuthFailureSchema = z.discriminatedUnion("category", [
     status: z.number().int().min(100).max(599),
   }),
   z.strictObject({ category: z.literal("cancelled") }),
+  z.strictObject({ category: z.literal("device-code-expired") }),
   z.strictObject({ category: z.literal("no-key-entered") }),
   z.strictObject({
     category: z.literal("api-key-refused"),
@@ -184,6 +186,8 @@ function classifyFailure(
   aborted: boolean,
 ): LocalAuthFailureCategory {
   if (aborted) return { category: "cancelled" };
+  if (cause instanceof FungiDeviceCodeExpired)
+    return { category: "device-code-expired" };
   if (cause instanceof LocalAuthRefusal) return { category: "no-key-entered" };
   if (cause instanceof LocalApiKeyRefusal) {
     const failure: Extract<
@@ -224,6 +228,8 @@ function classifyFailure(
 /** Fixed wording per category; the dialog shows exactly this. */
 function failureText(failure: LocalAuthFailureCategory): string {
   switch (failure.category) {
+    case "device-code-expired":
+      return "The code expired before it was approved. Run /login again.";
     case "identity-unavailable": {
       const detail = failure.detail;
       if (detail === undefined)

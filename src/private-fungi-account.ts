@@ -39,9 +39,13 @@ import type {
   OAuthAuth,
 } from "@earendil-works/pi-ai";
 import { createPrivateCredentialStore } from "./private-file-credential-store.js";
-import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { parseFungiMcpEndpoint } from "./private-fungi-mcp-endpoint.js";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
+import { FungiDeviceCodeExpired } from "./private-fungi-auth-error.js";
 import {
   machineEnrollmentAuthoritySchema,
   machineEnrollmentRecordKind,
@@ -109,8 +113,25 @@ const savedCredentialSchema = z
   });
 
 type SavedCredential = z.infer<typeof savedCredentialSchema>;
+
+/** Freeze this caller's path choice before callbacks or network I/O can run. */
+function captureFungiAccountOptions<
+  Input extends {
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+  },
+>(input: Input) {
+  const configRoot = input.configRoot ?? capturePrivateLocalConfigRoot();
+  return {
+    ...input,
+    configRoot,
+    credentialPath: input.credentialPath ?? configRoot.credentialPath,
+  };
+}
+
 export type PrivateFungiAccountOAuthProviderOptions = {
   interactive?: boolean;
+  configRoot?: PrivateLocalConfigRoot;
   credentialPath?: string;
   issuer?: string;
   /** The Team MCP endpoint named in re-login guidance. */
@@ -262,9 +283,9 @@ function loginCommand(endpoint: URL | string): string {
   return `fungi login --fungi-mcp ${endpoint instanceof URL ? endpoint.href : endpoint}`;
 }
 
-function openBrowser(url: URL): void {
+function openBrowser(url: URL, configRoot: PrivateLocalConfigRoot): void {
   process.stderr.write(`Open this URL to sign in to Fungi:\n${url.href}\n`);
-  launchPlatformBrowser(url);
+  launchPlatformBrowser(url, configRoot);
 }
 
 /** Loopback browser sign-in cannot return from another machine over SSH. */
@@ -283,7 +304,11 @@ export function platformBrowserAvailable(): boolean {
 }
 
 /** Hand a Fungi sign-in page to the platform browser; callers show the URL. */
-export function launchPlatformBrowser(url: URL): void {
+export function launchPlatformBrowser(
+  url: URL,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
+): void {
+  const logEvent = createLocalFailureLogger(configRoot);
   if (process.platform !== "darwin" && process.platform !== "linux")
     throw new Error("Fungi OAuth login supports macOS and Linux");
   if (!platformBrowserAvailable()) return;
@@ -322,11 +347,7 @@ export function privateFungiAccountOAuthProvider(
   expectedState(): string | undefined;
   authorizationUrl(): URL | undefined;
 } {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const interactive = options.interactive ?? false;
   const credentialPath = options.credentialPath;
   const issuer = options.issuer ?? options.endpoint?.origin;
@@ -463,7 +484,12 @@ export function privateFungiAccountOAuthProvider(
           `Fungi MCP sign-in is missing, expired or revoked; run ${relogin}`,
         );
       savedAuthorizationUrl = new URL(url);
-      (options.openBrowser ?? openBrowser)(savedAuthorizationUrl);
+      (
+        options.openBrowser ??
+        ((url: URL) => {
+          openBrowser(url, options.configRoot);
+        })
+      )(savedAuthorizationUrl);
       return Promise.resolve();
     },
 
@@ -526,6 +552,7 @@ function validateEndpoint(value: string | URL): URL {
 }
 
 export type PrivateFungiAccountLoginOptions = {
+  configRoot?: PrivateLocalConfigRoot;
   credentialPath?: string;
   /**
    * Asked before a login for another origin replaces the saved login. Without
@@ -593,7 +620,9 @@ async function detachForLogout(
   issuer: string,
   target: PendingDetach,
   request: FetchLike,
+  configRoot: PrivateLocalConfigRoot,
 ): Promise<boolean> {
+  const logEvent = createLocalFailureLogger(configRoot);
   try {
     const path = `/api/v1/teams/${encodeURIComponent(target.teamId)}/computers/${encodeURIComponent(target.computerId)}/backends/local/requests/${encodeURIComponent(target.requestId)}/detach`;
     const response = await request(new URL(path, issuer), { method: "POST" });
@@ -639,7 +668,9 @@ function ownFungiFetch(
 async function revokeSavedGrant(
   saved: SavedCredential,
   fetchImpl: FetchLike | undefined,
+  configRoot: PrivateLocalConfigRoot,
 ): Promise<boolean> {
+  const logEvent = createLocalFailureLogger(configRoot);
   const issuer = saved.issuer;
   const clientId = saved.clientId;
   if (issuer === undefined || clientId === undefined || saved.refresh === "")
@@ -677,9 +708,14 @@ async function revokeSavedGrant(
 
 async function removeSavedLogin(
   saved: SavedCredential,
-  options: { credentialPath: string; fetch?: FetchLike },
+  options: {
+    credentialPath: string;
+    configRoot: PrivateLocalConfigRoot;
+    fetch?: FetchLike;
+  },
 ): Promise<PrivateFungiAccountLogoutResult> {
-  const pending = pendingLogouts(options.credentialPath);
+  const logEvent = createLocalFailureLogger(options.configRoot);
+  const pending = pendingLogouts(options.credentialPath, options.configRoot);
   const unconfirmed: { name: string; url: string }[] = [];
   const signal = AbortSignal.timeout(30_000);
   const latest = await credentialStore(options.credentialPath).remove(
@@ -691,7 +727,8 @@ async function removeSavedLogin(
           "Fungi account changed during sign-out. Retry for the current account.",
         );
       const identity =
-        value.issuer && loginIdentity(value.issuer, value.access);
+        value.issuer &&
+        loginIdentity(value.issuer, value.access, options.configRoot);
       if (identity) {
         try {
           await pending.remember(
@@ -720,7 +757,9 @@ async function removeSavedLogin(
             headers: { Authorization: `Bearer ${value.access}` },
           });
         for (const target of value.localBackends ?? []) {
-          if (await detachForLogout(issuer, target, request)) {
+          if (
+            await detachForLogout(issuer, target, request, options.configRoot)
+          ) {
             if (identity) {
               try {
                 await pending.confirmed(identity, target);
@@ -748,9 +787,16 @@ async function removeSavedLogin(
   });
   if (latest === undefined || latest.refresh === "")
     return logoutResult("not-logged-in", saved.issuer, unconfirmed);
-  let revoked = await revokeSavedGrant(latest, options.fetch);
-  if (!revoked) revoked = await revokeSavedGrant(latest, options.fetch);
-  const identity = latest.issuer && loginIdentity(latest.issuer, latest.access);
+  let revoked = await revokeSavedGrant(
+    latest,
+    options.fetch,
+    options.configRoot,
+  );
+  if (!revoked)
+    revoked = await revokeSavedGrant(latest, options.fetch, options.configRoot);
+  const identity =
+    latest.issuer &&
+    loginIdentity(latest.issuer, latest.access, options.configRoot);
   if (revoked && identity) {
     try {
       await pending.confirmed(identity);
@@ -774,13 +820,9 @@ export type FungiAccountStatus = {
 
 /** Non-secret status of the shared Fungi account. */
 export async function readFungiAccountStatus(
-  input: { credentialPath?: string } = {},
+  input: { configRoot?: PrivateLocalConfigRoot; credentialPath?: string } = {},
 ): Promise<FungiAccountStatus | undefined> {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const saved = await readCredential(options.credentialPath);
   if (saved?.issuer === undefined || saved.access === "") return undefined;
   const status: FungiAccountStatus = {
@@ -801,13 +843,16 @@ export async function readFungiAccountStatus(
 export async function signOutFungiAccount(
   rawEndpoint?: string | URL,
   input: {
+    configRoot?: PrivateLocalConfigRoot;
     credentialPath?: string;
     serviceDirectory?: string;
     fetch?: FetchLike;
   } = {},
 ): Promise<PrivateFungiAccountLogoutResult> {
+  const configRoot = input.configRoot ?? capturePrivateLocalConfigRoot();
+  input = { ...input, configRoot };
   const credentialPath = resolve(
-    input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
+    input.credentialPath ?? configRoot.credentialPath,
   );
   if (accountOwners.has(credentialPath))
     return await signOutOwnedFungiAccount(rawEndpoint, {
@@ -843,13 +888,13 @@ export async function signOutFungiAccount(
 /** Store mutation for the service owner or a verified no-service caller. */
 export async function signOutOwnedFungiAccount(
   rawEndpoint?: string | URL,
-  input: { credentialPath?: string; fetch?: FetchLike } = {},
+  input: {
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+    fetch?: FetchLike;
+  } = {},
 ): Promise<PrivateFungiAccountLogoutResult> {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const saved = await readCredential(options.credentialPath);
   const origin =
     rawEndpoint === undefined
@@ -881,6 +926,7 @@ export async function callFungiMcpControl(
   endpoint: URL,
   code: string,
   options: Readonly<{
+    configRoot?: PrivateLocalConfigRoot;
     credentialPath?: string;
     /** The caller's own bearer; the saved Fungi login when absent. */
     authProvider?: AuthProvider | undefined;
@@ -889,6 +935,9 @@ export async function callFungiMcpControl(
     timeoutMs?: number;
   }> = {},
 ): Promise<string | undefined> {
+  const configRoot = options.configRoot ?? capturePrivateLocalConfigRoot();
+  const logEvent = createLocalFailureLogger(configRoot);
+  options = { ...options, configRoot };
   const client = new Client(fungiMcpClientInfo);
   const requestInit: RequestInit = { redirect: "error" };
   const connectOptions: ConnectOptions = {};
@@ -959,15 +1008,14 @@ export function fungiMcpTeamEndpoint(rawEndpoint: string | URL) {
 
 /** The machine's attached folders, as Local keeps them. */
 export async function readFungiMcpLocalBackends(
-  input: Readonly<{ credentialPath?: string }> = {},
+  input: Readonly<{
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+  }> = {},
 ): Promise<
   Readonly<{ issuer: string | undefined; backends: HubLocalBackendRecord[] }>
 > {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const saved = await readCredential(options.credentialPath);
   return {
     issuer: saved?.issuer,
@@ -980,13 +1028,12 @@ export async function writeFungiMcpLocalBackends(
   update: (
     current: readonly HubLocalBackendRecord[],
   ) => HubLocalBackendRecord[],
-  input: Readonly<{ credentialPath?: string }> = {},
+  input: Readonly<{
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+  }> = {},
 ): Promise<void> {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   await credentialStore(options.credentialPath).modify(
     credentialId,
     (current) => {
@@ -1006,14 +1053,22 @@ export async function writeFungiMcpLocalBackends(
 /** A new session, never the saved family ID, authorizes delayed logout cleanup. */
 async function retryPendingLogout(
   endpoint: URL,
-  options: PrivateFungiAccountLoginOptions & { credentialPath: string },
+  options: PrivateFungiAccountLoginOptions & {
+    credentialPath: string;
+    configRoot: PrivateLocalConfigRoot;
+  },
 ): Promise<void> {
+  const logEvent = createLocalFailureLogger(options.configRoot);
   try {
     const saved = await readCredential(options.credentialPath);
     if (saved?.issuer !== endpoint.origin) return;
-    const identity = loginIdentity(saved.issuer, saved.access);
+    const identity = loginIdentity(
+      saved.issuer,
+      saved.access,
+      options.configRoot,
+    );
     if (identity === undefined) return;
-    const pending = pendingLogouts(options.credentialPath);
+    const pending = pendingLogouts(options.credentialPath, options.configRoot);
     const records = await pending.forAccount(identity);
     // Recovery must not hold up a successful sign-in across many offline requests.
     const signal = AbortSignal.any([
@@ -1024,7 +1079,14 @@ async function retryPendingLogout(
     for (const record of records) {
       for (const target of record.detaches) {
         if (signal.aborted) return;
-        if (await detachForLogout(endpoint.origin, target, request))
+        if (
+          await detachForLogout(
+            endpoint.origin,
+            target,
+            request,
+            options.configRoot,
+          )
+        )
           await pending.confirmed(record, target);
       }
       if (!record.revoke) continue;
@@ -1056,13 +1118,12 @@ async function prepareSignIn(
   input: PrivateFungiAccountLoginOptions,
 ): Promise<{
   endpoint: URL;
-  options: PrivateFungiAccountLoginOptions & { credentialPath: string };
-}> {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
+  options: PrivateFungiAccountLoginOptions & {
+    credentialPath: string;
+    configRoot: PrivateLocalConfigRoot;
   };
+}> {
+  const options = captureFungiAccountOptions(input);
   options.signal?.throwIfAborted();
   const endpoint = validateEndpoint(rawEndpoint);
   // Check the Hub before offering a browser handoff or replacing a saved login.
@@ -1114,7 +1175,11 @@ export async function signInFungiAccount(
     options.fetch,
     options.signal,
   );
-  const launchBrowser = options.openBrowser ?? openBrowser;
+  const launchBrowser =
+    options.openBrowser ??
+    ((url: URL) => {
+      openBrowser(url, options.configRoot);
+    });
   let resolveRegistration!: (clientId: string) => void;
   let rejectRegistration!: (error: Error) => void;
   const registration = new Promise<string>((resolve, reject) => {
@@ -1167,6 +1232,7 @@ export async function signInFungiAccount(
   const redirectUrl = `${callbackOrigin}${callbackPath}`;
   const providerOptions: PrivateFungiAccountOAuthProviderOptions = {
     interactive: true,
+    configRoot: options.configRoot,
     credentialPath: options.credentialPath,
     endpoint,
     redirectUrl,
@@ -1338,7 +1404,11 @@ const deviceTokenError = z.looseObject({
 });
 
 /** Read the Hub's RFC 6749 error body without hiding a non-JSON answer. */
-async function oauthErrorOf(response: Response) {
+async function oauthErrorOf(
+  response: Response,
+  configRoot: PrivateLocalConfigRoot,
+) {
+  const logEvent = createLocalFailureLogger(configRoot);
   const text = await response.text();
   try {
     const parsed = deviceTokenError.safeParse(JSON.parse(text));
@@ -1386,7 +1456,7 @@ export async function signInFungiAccountWithDeviceCode(
     },
   );
   if (!started.ok) {
-    const failure = await oauthErrorOf(started);
+    const failure = await oauthErrorOf(started, options.configRoot);
     throw new Error(
       started.status === 429
         ? "Too many device sign-ins from this network. Wait an hour and try again."
@@ -1409,10 +1479,7 @@ export async function signInFungiAccountWithDeviceCode(
   let interval = (code.interval ?? 5) * 1_000;
   for (;;) {
     await sleep(interval, undefined, { signal: options.signal });
-    if (Date.now() >= deadline)
-      throw new Error(
-        "The code expired before it was approved. Run fungi login --device again.",
-      );
+    if (Date.now() >= deadline) throw new FungiDeviceCodeExpired();
     const response = await fetchImpl(
       new URL("/api/auth/oauth2/token", endpoint.origin),
       {
@@ -1434,19 +1501,18 @@ export async function signInFungiAccountWithDeviceCode(
       );
       break;
     }
-    const failure = await oauthErrorOf(response);
+    const failure = await oauthErrorOf(response, options.configRoot);
     if (failure.error === "authorization_pending") continue;
     // RFC 8628 §3.5: every slow_down adds five seconds for the rest of polling.
     if (failure.error === "slow_down") {
       interval += 5_000;
       continue;
     }
+    if (failure.error === "expired_token") throw new FungiDeviceCodeExpired();
     throw new Error(
       failure.error === "access_denied"
         ? "Device sign-in was denied in the browser."
-        : failure.error === "expired_token"
-          ? "The code expired before it was approved. Run fungi login --device again."
-          : `Fungi refused device sign-in: ${failure.error_description ?? failure.error}`,
+        : `Fungi refused device sign-in: ${failure.error_description ?? failure.error}`,
     );
   }
   await retryPendingLogout(endpoint, options);
@@ -1459,15 +1525,22 @@ export async function signInFungiAccountWithDeviceCode(
  */
 async function saveDeviceLogin(
   endpoint: URL,
-  options: PrivateFungiAccountLoginOptions & { credentialPath: string },
+  options: PrivateFungiAccountLoginOptions & {
+    credentialPath: string;
+    configRoot: PrivateLocalConfigRoot;
+  },
   tokens: z.output<typeof deviceTokenResponse>,
 ): Promise<void> {
   const saved = await readCredential(options.credentialPath);
   const previous =
     saved?.issuer === endpoint.origin && saved.access !== ""
-      ? loginIdentity(endpoint.origin, saved.access)
+      ? loginIdentity(endpoint.origin, saved.access, options.configRoot)
       : undefined;
-  const next = loginIdentity(endpoint.origin, tokens.access_token);
+  const next = loginIdentity(
+    endpoint.origin,
+    tokens.access_token,
+    options.configRoot,
+  );
   if (previous !== undefined && previous.userId !== next?.userId) {
     const revoked = await revokeSavedGrant(
       savedCredentialSchema.parse({
@@ -1479,6 +1552,7 @@ async function saveDeviceLogin(
         issuer: endpoint.origin,
       }),
       options.fetch,
+      options.configRoot,
     );
     throw new Error(
       `That browser approved a different Fungi account than this computer's saved login.${
@@ -1489,6 +1563,7 @@ async function saveDeviceLogin(
     );
   }
   const provider = privateFungiAccountOAuthProvider({
+    configRoot: options.configRoot,
     credentialPath: options.credentialPath,
     endpoint,
   });
@@ -1509,7 +1584,12 @@ const teamPageSchema = z.looseObject({
 /** Read current memberships; the selected model Team never changes project MCP addressing. */
 async function accountTeams(
   rawHub: string | URL,
-  options: { credentialPath: string; fetch?: FetchLike; signal?: AbortSignal },
+  options: {
+    credentialPath: string;
+    configRoot: PrivateLocalConfigRoot;
+    fetch?: FetchLike;
+    signal?: AbortSignal;
+  },
 ): Promise<FungiAccountTeam[]> {
   const issuer = validateEndpoint(rawHub).origin;
   const teams: FungiAccountTeam[] = [];
@@ -1558,7 +1638,10 @@ async function saveSelectedTeam(
 
 async function chooseFungiAccountTeam(
   rawHub: string | URL,
-  options: PrivateFungiAccountLoginOptions & { credentialPath: string },
+  options: PrivateFungiAccountLoginOptions & {
+    credentialPath: string;
+    configRoot: PrivateLocalConfigRoot;
+  },
 ) {
   const issuer = validateEndpoint(rawHub).origin;
   const teams = await accountTeams(issuer, options);
@@ -1577,13 +1660,13 @@ async function chooseFungiAccountTeam(
 /** Switch only to a fresh membership; failure preserves the prior selected Team. */
 export async function switchFungiAccountTeam(
   teamId: string,
-  input: { credentialPath?: string; fetch?: FetchLike } = {},
+  input: {
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+    fetch?: FetchLike;
+  } = {},
 ): Promise<void> {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const saved = await readCredential(options.credentialPath);
   if (saved?.issuer === undefined)
     throw new Error("Sign in to Fungi to choose a Team");
@@ -1606,13 +1689,13 @@ export type FungiAccountTeams = Readonly<{
 
 /** Fresh memberships for the saved account, with the Team that pays for models. */
 export async function readFungiAccountTeams(
-  input: { credentialPath?: string; fetch?: FetchLike } = {},
+  input: {
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+    fetch?: FetchLike;
+  } = {},
 ): Promise<FungiAccountTeams> {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const saved = await readCredential(options.credentialPath);
   if (saved?.issuer === undefined || saved.access === "")
     throw new Error("Sign in to Fungi to list your Teams");
@@ -1665,13 +1748,13 @@ export type FungiTeamBalance =
     }>;
 
 export async function readFungiTeamBalance(
-  input: { credentialPath?: string; fetch?: FetchLike } = {},
+  input: {
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+    fetch?: FetchLike;
+  } = {},
 ): Promise<FungiTeamBalance> {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const saved = await readCredential(options.credentialPath);
   if (saved?.issuer === undefined || saved.access === "")
     throw new Error("Sign in to Fungi to read your Team balance");
@@ -1711,8 +1794,13 @@ export async function readFungiTeamBalance(
 /** Called only inside the shared credential lock, including Pi's refresh callback. */
 async function refreshSavedCredential(
   saved: SavedCredential,
-  options: { fetch?: FetchLike; signal?: AbortSignal },
+  options: {
+    configRoot: PrivateLocalConfigRoot;
+    fetch?: FetchLike;
+    signal?: AbortSignal;
+  },
 ): Promise<SavedCredential> {
+  const logEvent = createLocalFailureLogger(options.configRoot);
   const issuer = saved.issuer;
   const clientId = saved.clientId;
   if (issuer === undefined || clientId === undefined || saved.refresh === "")
@@ -1802,6 +1890,7 @@ function cachedFungiAccess(
 export async function freshFungiAccess(
   rawHub: string | URL,
   input: {
+    configRoot?: PrivateLocalConfigRoot;
     credentialPath?: string;
     fetch?: FetchLike;
     signal?: AbortSignal;
@@ -1809,11 +1898,7 @@ export async function freshFungiAccess(
     rejectedAccess?: string;
   } = {},
 ): Promise<string> {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const issuer = validateEndpoint(rawHub).origin;
   options.signal?.throwIfAborted();
   const cached = await readCredential(options.credentialPath);
@@ -1841,6 +1926,7 @@ export async function freshFungiAccess(
 export function fungiAccountFetch(
   rawHub: string | URL,
   input: {
+    configRoot?: PrivateLocalConfigRoot;
     credentialPath?: string;
     fetch?: FetchLike;
     signal?: AbortSignal;
@@ -1848,11 +1934,7 @@ export function fungiAccountFetch(
     timeoutMs?: number;
   } = {},
 ): typeof globalThis.fetch {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const issuer = validateEndpoint(rawHub).origin;
   const transport = ownFungiFetch(
     issuer,
@@ -1909,16 +1991,13 @@ export function fungiAccountFetch(
 export function fungiMcpAccountAuth(
   endpoint: URL,
   input: {
+    configRoot?: PrivateLocalConfigRoot;
     credentialPath?: string;
     fetch?: FetchLike;
     signal?: AbortSignal;
   } = {},
 ): AuthProvider {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   let lastToken: string | undefined;
   return {
     token: async () => {
@@ -1946,16 +2025,13 @@ export function fungiAccountTeam(credential: Credential): FungiAccountTeam {
 /** Pi uses its own locked modify; this owner supplies the same refresh as MCP. */
 export function createFungiAccountOAuth(
   input: {
+    configRoot?: PrivateLocalConfigRoot;
     credentialPath?: string;
     fetch?: FetchLike;
     browserAvailable?: () => boolean;
   } = {},
 ): OAuthAuth {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   return {
     name: "Fungi",
     loginLabel: "Sign in to Fungi",
@@ -2046,13 +2122,13 @@ export function createFungiAccountOAuth(
 
 /** Pi deletion clears Local custody and reports unconfirmed remote revocation. */
 export function createFungiAccountCredentialStore(
-  input: { credentialPath?: string; fetch?: FetchLike } = {},
+  input: {
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+    fetch?: FetchLike;
+  } = {},
 ): CredentialStore {
-  const options = {
-    ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
-  };
+  const options = captureFungiAccountOptions(input);
   const store = credentialStore(options.credentialPath);
   return {
     async read(id, operation) {

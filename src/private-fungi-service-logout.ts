@@ -1,3 +1,4 @@
+import type { PrivateLocalConfigRoot } from "./private-local-config-root.js";
 import { newWebSocketRpcSession } from "@fungi.computer/capnweb";
 import type { FetchLike } from "@modelcontextprotocol/client";
 import { z } from "zod";
@@ -47,12 +48,17 @@ type FungiAccountLogoutTarget = Readonly<{
 export async function signOutFungiThroughLocalService(
   endpoint: string | URL | undefined,
   options: {
+    configRoot?: PrivateLocalConfigRoot;
     credentialPath: string;
     directory: string;
     fetch?: FetchLike;
     clearOffline: (
       endpoint: string | URL | undefined,
-      input: { credentialPath: string; fetch?: FetchLike },
+      input: {
+        configRoot?: PrivateLocalConfigRoot;
+        credentialPath: string;
+        fetch?: FetchLike;
+      },
     ) => Promise<FungiAccountLogoutResult>;
   },
 ): Promise<FungiAccountLogoutResult> {

@@ -1,5 +1,26 @@
 # @fungi.computer/truffle
 
+## 0.24.34
+
+### Patch Changes
+
+- Changes since 0.24.33:
+
+  - fix: complete terminal diagnostic regression checks
+  - fix: finish captured diagnostics and stale doctor recovery
+
+- Updated dependencies
+  - @fungi.computer/veil@0.13.0
+  - @fungi.computer/agar@0.43.6
+  - @fungi.computer/mycelium@0.6.10
+  - @fungi.computer/nacre@0.16.20
+  - @fungi.computer/shiitake@0.25.40
+  - @fungi.computer/session-wire@0.0.36
+  - @fungi.computer/knapsack@0.4.61
+  - @fungi.computer/shiitake-extensions@0.17.40
+  - @fungi.computer/zookeeper@0.1.40
+  - @fungi.computer/graft@0.3.35
+
 ## 0.24.33
 
 ### Patch Changes

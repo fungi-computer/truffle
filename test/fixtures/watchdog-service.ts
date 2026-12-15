@@ -1,3 +1,4 @@
+import { capturePrivateLocalConfigRoot } from "../../src/private-local-config-root.js";
 import { Worker, isMainThread } from "node:worker_threads";
 import { createModels } from "@earendil-works/pi-ai";
 import {
@@ -15,7 +16,12 @@ if (isMainThread) {
   const heartbeat = new SharedArrayBuffer(24);
   const worker = new Worker(new URL(import.meta.url), {
     argv: [directory],
-    workerData: { directory, heartbeat, heartbeatIntervalMs: 25 },
+    workerData: {
+      directory,
+      configRoot: capturePrivateLocalConfigRoot(),
+      heartbeat,
+      heartbeatIntervalMs: 25,
+    },
   });
   await runPrivateLocalServiceProcess(directory, {
     worker,

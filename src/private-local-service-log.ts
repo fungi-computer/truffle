@@ -1,8 +1,12 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import type { heapStats } from "bun:jsc";
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import { join } from "node:path";
-import { localFailureMetadata, logEvent } from "./log-event.js";
+import { localFailureMetadata, createLocalFailureLogger } from "./log-event.js";
 import { z } from "zod";
 import {
   encodeModelStreamRecord,
@@ -76,8 +80,8 @@ function existingLogArchive(path: string): fs.Stats | undefined {
  */
 function openNativeServiceLogWriter(
   directory: string,
-  name: "service.jsonl" | "service-stream.jsonl" = "service.jsonl",
-  reportFailure: (operation: string, cause: unknown) => void = logEvent,
+  name: "service.jsonl" | "service-stream.jsonl",
+  reportFailure: (operation: string, cause: unknown) => void,
 ): ServiceLogWriter {
   const path = join(directory, name);
   for (let index = 1; index <= serviceLogBackupFiles; index++) {
@@ -137,7 +141,11 @@ function openNativeServiceLogWriter(
 }
 
 /** The same checked four-file sink, with a separate fixed name for private provider output. */
-export function createServiceStreamCapture(directory: string) {
+export function createServiceStreamCapture(
+  directory: string,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
+) {
+  const logEvent = createLocalFailureLogger(configRoot);
   let writer: ServiceLogWriter | undefined;
   let failed = false;
   let closed = false;
@@ -152,7 +160,11 @@ export function createServiceStreamCapture(directory: string) {
     }
   };
   try {
-    writer = openNativeServiceLogWriter(directory, "service-stream.jsonl");
+    writer = openNativeServiceLogWriter(
+      directory,
+      "service-stream.jsonl",
+      logEvent,
+    );
   } catch (cause) {
     failed = true;
     logEvent("service-stream.open", cause);
@@ -321,10 +333,15 @@ export function createServiceLogSampler(
   input: Readonly<{
     readMemory: () => Readonly<{ rss: number; heap: HeapStatistics }>;
     emit: (event: ServiceLogEvent) => void;
+    configRoot?: PrivateLocalConfigRoot;
     reportFailure?: (operation: string, cause: unknown) => void;
   }>,
 ) {
-  const reportFailure = input.reportFailure ?? logEvent;
+  const reportFailure =
+    input.reportFailure ??
+    createLocalFailureLogger(
+      input.configRoot ?? capturePrivateLocalConfigRoot(),
+    );
   let timer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
   return {
@@ -369,11 +386,16 @@ export function createServiceLogLifecycle(
     version: string;
     directory: string;
     openWriter?: OpenServiceLogWriter;
+    configRoot?: PrivateLocalConfigRoot;
     reportFailure?: (operation: string, cause: unknown) => void;
     readMemory: () => Readonly<{ rss: number; heap: HeapStatistics }>;
   }>,
 ): ServiceLogLifecycle {
-  const reportFailure = input.reportFailure ?? logEvent;
+  const reportFailure =
+    input.reportFailure ??
+    createLocalFailureLogger(
+      input.configRoot ?? capturePrivateLocalConfigRoot(),
+    );
   let ready = false;
   let closed = false;
   let reason: ServiceLogShutdownReason | undefined;

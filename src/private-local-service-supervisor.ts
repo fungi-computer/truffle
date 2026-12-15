@@ -1,3 +1,7 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { Worker } from "node:worker_threads";
 import { Buffer } from "node:buffer";
 import { constants } from "node:fs";
@@ -6,7 +10,7 @@ import { totalmem } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { privateLocalServiceVersion } from "./private-local-service-discovery.js";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import { serviceTraceFileBytes } from "./private-local-service-trace.js";
 
 // The CLI packer embeds its worker digest so worker-only changes also change
@@ -46,6 +50,7 @@ type Capture =
     }>
   | Readonly<{ state: "captured" | "empty"; file: string; bytes: number }>;
 export type LocalServiceProcessOptions = Readonly<{
+  configRoot?: PrivateLocalConfigRoot;
   stallMs?: number;
   startupMs?: number;
   rssLimitBytes?: number;
@@ -80,7 +85,10 @@ async function writePrivateEvidence(path: string, text: string): Promise<void> {
 }
 
 /** Open descriptors of this process, or undefined where no fd directory exists. */
-async function countOpenFds(): Promise<number | undefined> {
+async function countOpenFds(
+  configRoot: PrivateLocalConfigRoot,
+): Promise<number | undefined> {
+  const logEvent = createLocalFailureLogger(configRoot);
   for (const path of ["/proc/self/fd", "/dev/fd"]) {
     try {
       return (await readdir(path)).length;
@@ -133,6 +141,8 @@ export async function runPrivateLocalServiceProcess(
   directory: string,
   options: LocalServiceProcessOptions = {},
 ): Promise<void> {
+  const configRoot = options.configRoot ?? capturePrivateLocalConfigRoot();
+  const logEvent = createLocalFailureLogger(configRoot);
   const policy = policySchema.parse({
     stallMs: options.stallMs,
     startupMs: options.startupMs,
@@ -148,6 +158,7 @@ export async function runPrivateLocalServiceProcess(
     options.worker ??
     new Worker(new URL("./private-local-service-worker.mjs", import.meta.url), {
       workerData: {
+        configRoot,
         directory,
         heartbeat,
         heartbeatIntervalMs: Math.min(1000, Math.floor(policy.stallMs / 4)),
@@ -196,7 +207,7 @@ export async function runPrivateLocalServiceProcess(
         captureBudgetMs,
         rssLimitBytes: policy.rssLimitBytes,
         rssSamples,
-        openFds: await countOpenFds(),
+        openFds: await countOpenFds(configRoot),
         uptimeMs: Math.round(process.uptime() * 1000),
       };
       const manifest = join(directory, "watchdog-exit.json");

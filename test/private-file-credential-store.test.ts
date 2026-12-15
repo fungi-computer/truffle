@@ -1,4 +1,5 @@
-import { logEvent } from "../src/log-event.js";
+import { createLocalFailureLogger } from "../src/log-event.js";
+import { capturePrivateLocalConfigRoot } from "../src/private-local-config-root.js";
 import {
   appendFile,
   mkdir,
@@ -24,6 +25,8 @@ import {
   createPrivateCredentialStore,
   resolveDefaultCredentialPath,
 } from "../src/private-file-credential-store.js";
+
+const logEvent = createLocalFailureLogger(capturePrivateLocalConfigRoot());
 
 const providerId = "synthetic-provider";
 const initialCredential: OAuthCredential = {

@@ -1,3 +1,4 @@
+import { identifyLocalServiceProcess } from "./private-local-process-identity.js";
 import { FungiMcpSelectionConflict } from "./private-fungi-mcp-selection.js";
 import { createLocalFailureLogger } from "./log-event.js";
 import { createPrivateLocalScheduleCapability } from "./private-local-schedule-client.js";
@@ -345,7 +346,11 @@ export function createPrivateLocalServiceManager(
       );
     const outcome = await terminatePrivateLocalService(directory, owner);
     // A SIGKILLed service never ran its owner drain; end its command groups.
-    const endedCommands = await reapOrphanedProcessGroups(root.home, owner);
+    const endedCommands = await reapOrphanedProcessGroups(
+      root.home,
+      owner,
+      root,
+    );
     // A killed process cannot remove its own record or lifetime lock.
     await removeOwnedServiceRecord(directory, lifecycle.serviceId);
     await clearAbandonedServiceOwner(directory);
@@ -354,7 +359,7 @@ export function createPrivateLocalServiceManager(
   /**
    * Reuse the registered service when this client can, otherwise stop it so a
    * service of this version can start; undefined means start one. Diagnostic
-   * probes leave every existing registration unchanged.
+   * probes preserve live registrations and discard only proven-dead ones.
    */
   async function reuseOrReplace(
     directory: string,
@@ -362,6 +367,26 @@ export function createPrivateLocalServiceManager(
     replaceRunning: boolean,
   ): Promise<LiveServiceStatus | undefined> {
     if (!replaceRunning) {
+      if (registration.kind === "current") {
+        const probe = await readLiveServiceStatus(registration.record);
+        if (probe.kind === "running") return probe.service;
+      }
+      // A refused HTTP probe is not liveness evidence. Only a gone process and
+      // absent owner lease permit discarding the exact stale registration.
+      if (registration.kind !== "unidentified") {
+        const record =
+          registration.kind === "current"
+            ? registration.record
+            : registration.lifecycle;
+        if (
+          !(await serviceOwnerIsLive(directory)) &&
+          (await identifyLocalServiceProcess({ ...record, directory })).kind ===
+            "gone"
+        ) {
+          await removeOwnedServiceRecord(directory, record.serviceId);
+          return undefined;
+        }
+      }
       if (registration.kind === "other-protocol")
         throw new Error(
           "An existing Local service uses another protocol. It was left unchanged.",
@@ -370,8 +395,6 @@ export function createPrivateLocalServiceManager(
         throw new Error(
           "An existing Local service registration could not be read. It was left unchanged.",
         );
-      const probe = await readLiveServiceStatus(registration.record);
-      if (probe.kind === "running") return probe.service;
       throw new Error(
         "An existing Local service did not answer this client's status check. It was left unchanged. Run fungi stop only when you want to stop it.",
       );

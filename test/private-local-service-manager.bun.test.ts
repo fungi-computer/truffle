@@ -1,4 +1,5 @@
-import { logEvent } from "../src/log-event.js";
+import { createLocalFailureLogger } from "../src/log-event.js";
+import { capturePrivateLocalConfigRoot } from "../src/private-local-config-root.js";
 import { localServiceIds } from "../src/private-local-service-ids.js";
 import { readOwnProcessStart } from "../src/private-local-process-identity.js";
 import assert from "node:assert/strict";
@@ -26,6 +27,8 @@ import {
 } from "../src/private-local-service-discovery.js";
 
 // The test process stands in for the recorded service process.
+const logEvent = createLocalFailureLogger(capturePrivateLocalConfigRoot());
+
 const testProcessStart = await readOwnProcessStart();
 
 describe("private Local service manager", () => {
@@ -928,3 +931,40 @@ it("a diagnostic start reports another protocol without changing its live regist
     await rm(home, { recursive: true, force: true });
   }
 });
+
+it.each([privateLocalServiceProtocol, privateLocalServiceProtocol + 1])(
+  "doctor clears only a dead stale registration and starts the service (protocol=%s)",
+  async (protocol) => {
+    const home = await mkdtemp(join(tmpdir(), "fungi-doctor-dead-"));
+    const directory = await serviceDirectory(join(home, "service"));
+    const dead = Bun.spawn([process.execPath, "-e", "process.exit(0)"], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    await dead.exited;
+    const old = {
+      serviceId: localServiceIds.service.generate(),
+      protocol,
+      version: "dead-build",
+      pid: dead.pid,
+      startedAt: "dead-process-start",
+      baseUrl: "http://127.0.0.1:1",
+    };
+    await writeFile(join(directory, "service.json"), JSON.stringify(old));
+    const manager = createPrivateLocalServiceManager({ home, directory });
+    try {
+      const ready = await manager.start({ replaceRunning: false });
+      expect(ready.serviceId).not.toBe(old.serviceId);
+      expect(ready.pid).not.toBe(dead.pid);
+      expect(ready.diagnostics.state).toBe("active");
+      expect(await readServiceRecord(directory)).toMatchObject({
+        serviceId: ready.serviceId,
+        pid: ready.pid,
+      });
+    } finally {
+      await manager.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+  20_000,
+);

@@ -6,7 +6,10 @@ import {
   readFungiAccountStatus,
 } from "./private-fungi-account.js";
 import { fungiHostedModels } from "./private-fungi-model-catalog.js";
-import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import {
   assertFungiModelsEnabled,
   createFungiModelApi,
@@ -15,12 +18,17 @@ import {
 
 /** The selected account Team owns the endpoint; the Hub owns the live model catalog. */
 export function createFungiModelProvider(
-  input: { credentialPath?: string; fetch?: FetchFunction } = {},
+  input: {
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+    fetch?: FetchFunction;
+  } = {},
 ) {
+  const configRoot = input.configRoot ?? capturePrivateLocalConfigRoot();
   const options = {
     ...input,
-    credentialPath:
-      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
+    configRoot,
+    credentialPath: input.credentialPath ?? configRoot.credentialPath,
   };
   const oauth = createFungiAccountOAuth(options);
   return createProvider<"openai-completions">({
@@ -28,17 +36,21 @@ export function createFungiModelProvider(
     name: "Fungi",
     auth: { oauth },
     models: [],
-    api: createFungiModelApi(async (baseUrl) => {
-      const status = await readFungiAccountStatus(options);
-      if (status?.team === undefined)
-        throw new Error("Sign in to Fungi to use models");
-      const currentBase = `${status.issuer}/api/v1/teams/${encodeURIComponent(status.team.teamId)}`;
-      if (currentBase !== baseUrl)
-        throw new Error(
-          "Fungi account changed before dispatch. Retry for your selected Team.",
-        );
-      return status.team.name;
-    }, options.credentialPath),
+    api: createFungiModelApi(
+      async (baseUrl) => {
+        const status = await readFungiAccountStatus(options);
+        if (status?.team === undefined)
+          throw new Error("Sign in to Fungi to use models");
+        const currentBase = `${status.issuer}/api/v1/teams/${encodeURIComponent(status.team.teamId)}`;
+        if (currentBase !== baseUrl)
+          throw new Error(
+            "Fungi account changed before dispatch. Retry for your selected Team.",
+          );
+        return status.team.name;
+      },
+      options.credentialPath,
+      configRoot,
+    ),
     async fetchModels(context) {
       assertFungiModelsEnabled();
       if (context.credential?.type !== "oauth")
@@ -52,6 +64,7 @@ export function createFungiModelProvider(
         team.name,
         options.fetch,
         options.credentialPath,
+        configRoot,
       )(`${auth.baseUrl}/models`, {
         headers: { Authorization: `Bearer ${auth.apiKey}` },
         signal: AbortSignal.any([context.signal, AbortSignal.timeout(30_000)]),

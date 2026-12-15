@@ -1,4 +1,8 @@
 import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
+import {
   clampThinkingLevel,
   getSupportedThinkingLevels,
   type Api,
@@ -95,14 +99,20 @@ export function resolveKnownLocalStartupChoice(
 export async function resolveLocalStartupChoice(
   input: Readonly<{
     models: Models;
+    configRoot?: PrivateLocalConfigRoot;
     session: ModelPreference | null;
     agent: ModelPreference | null;
     signal: AbortSignal;
   }>,
 ): Promise<LocalStartupChoice | null> {
+  const configRoot = input.configRoot ?? capturePrivateLocalConfigRoot();
   const known = resolveKnownLocalStartupChoice(input);
   if (known !== null) return known;
-  const available = await defaultLocalModel(input.models, input.signal);
+  const available = await defaultLocalModel(
+    input.models,
+    input.signal,
+    configRoot,
+  );
   return available === null
     ? null
     : { preference: available, source: "available" };
@@ -117,6 +127,7 @@ export async function resolveLocalStartupChoice(
 export async function resolveAgentStartupModel(
   input: Readonly<{
     models: Models;
+    configRoot?: PrivateLocalConfigRoot;
     databasePath: string | undefined;
     signal: AbortSignal;
   }>,
@@ -127,6 +138,7 @@ export async function resolveAgentStartupModel(
       : readPrivateLocalAgentProfile(input.databasePath).model;
   const choice = await resolveLocalStartupChoice({
     models: input.models,
+    configRoot: input.configRoot ?? capturePrivateLocalConfigRoot(),
     session: null,
     agent,
     signal: input.signal,

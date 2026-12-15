@@ -1,3 +1,4 @@
+import type { PrivateLocalConfigRoot } from "./private-local-config-root.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fungiMcpAccountAuth } from "./private-fungi-account.js";
@@ -31,7 +32,10 @@ export async function readProjectFungiMcpSelection(root: string) {
 
 export function readFungiMcpSelection(
   selection: PrivateFungiMcpSelection,
-  options: { credentialPath?: string } = {},
+  options: {
+    configRoot?: PrivateLocalConfigRoot;
+    credentialPath?: string;
+  } = {},
 ): PrivateFungiMcpConnectionOptions {
   const parsed = fungiMcpSelectionSchema.safeParse(selection);
   if (!parsed.success)

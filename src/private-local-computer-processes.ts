@@ -29,9 +29,12 @@ import {
   signalSession,
   signalSessionNow,
 } from "./private-local-process-sessions.js";
-import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { Writable } from "node:stream";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import type { SandboxCommand } from "./private-local-containment.js";
 import type { LocalSandboxLaunch } from "./private-invocation-computer.js";
 import type { InvocationContext } from "@fungi.computer/mycelium";
@@ -208,8 +211,11 @@ function groupAlive(groupId: number) {
 }
 
 /** The leader's group, or any process its session still holds. */
-async function commandAlive(groupId: number) {
-  return groupAlive(groupId) || (await sessionAlive(groupId));
+async function commandAlive(
+  groupId: number,
+  configRoot: PrivateLocalConfigRoot,
+) {
+  return groupAlive(groupId) || (await sessionAlive(groupId, configRoot));
 }
 
 /**
@@ -302,7 +308,7 @@ class ManagedProcess {
     readonly cwd: string,
     logDirectory: string,
     executionPath: string,
-    home: string,
+    readonly configRoot: PrivateLocalConfigRoot,
     launch?: SandboxCommand,
   ) {
     this.command = describeCommandSpec(spec);
@@ -313,7 +319,7 @@ class ManagedProcess {
     const env = privateLocalExecEnvironment(
       executionPath,
       {
-        HOME: home,
+        HOME: configRoot.home,
         XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
         DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
       },
@@ -512,14 +518,17 @@ class ManagedProcess {
     const groupId = this.#groupId;
     if (groupId === undefined) return false;
     const grouped = signalGroup(groupId, "SIGTERM");
-    const sessioned = await signalSession(groupId, "TERM");
+    const sessioned = await signalSession(groupId, "TERM", this.configRoot);
     if (!grouped && !sessioned) return false;
     const deadline = Date.now() + terminationGraceMs;
-    while ((await commandAlive(groupId)) && Date.now() < deadline)
+    while (
+      (await commandAlive(groupId, this.configRoot)) &&
+      Date.now() < deadline
+    )
       await delay(20);
-    if (await commandAlive(groupId)) {
+    if (await commandAlive(groupId, this.configRoot)) {
       signalGroup(groupId, "SIGKILL");
-      await signalSession(groupId, "KILL");
+      await signalSession(groupId, "KILL", this.configRoot);
     }
     return true;
   }
@@ -538,7 +547,9 @@ class ManagedProcess {
   }
 
   /** Persist the group so a stop or restart after a crash can still end it. */
-  async recordGroup(home: string) {
+  async recordGroup() {
+    const home = this.configRoot.home;
+    const logEvent = createLocalFailureLogger(this.configRoot);
     if (this.#groupId === undefined) return;
     await writeProcessGroupRecord(home, this.id, this.#groupId);
     void this.closed
@@ -552,7 +563,7 @@ class ManagedProcess {
   killNow() {
     if (this.running && this.#groupId !== undefined) {
       signalGroup(this.#groupId, "SIGKILL");
-      signalSessionNow(this.#groupId, "KILL");
+      signalSessionNow(this.#groupId, "KILL", this.configRoot);
     }
   }
 
@@ -612,7 +623,7 @@ export type PrivateLocalComputerProcesses = Readonly<{
 /** Open the background-process owner for one invocation root. */
 export function createPrivateLocalComputerProcesses(
   root: string,
-  home: string = capturePrivateLocalConfigRoot().home,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): PrivateLocalComputerProcesses {
   const logDirectory = join(root, ".fungi", "processes");
   const scopes = new Map<string, Map<string, ManagedProcess>>();
@@ -685,11 +696,11 @@ export function createPrivateLocalComputerProcesses(
           cwd,
           logDirectory,
           executionPath,
-          home,
+          configRoot,
           launch,
         );
         records.set(started.id, started);
-        await started.recordGroup(home);
+        await started.recordGroup();
         return started.snapshot();
       },
       status: (id) => find(id).snapshot(),

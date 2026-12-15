@@ -1,3 +1,7 @@
+import {
+  privateLocalConfigRootSchema,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { parentPort, workerData } from "node:worker_threads";
 import { z } from "zod";
 import {
@@ -10,6 +14,7 @@ import type { LocalModelStreamObserver } from "./private-local-service-trace.js"
 
 const workerInputSchema = z.strictObject({
   directory: z.string().min(1),
+  configRoot: privateLocalConfigRootSchema,
   heartbeat: z
     .instanceof(SharedArrayBuffer)
     .refine((value) => value.byteLength === 24),
@@ -22,7 +27,8 @@ export async function runLocalServiceWorker(
     directory: string,
     observe: LocalModelStreamObserver,
     ready: () => void,
-  ) => Promise<void> = (directory, observe, ready) =>
+    configRoot: PrivateLocalConfigRoot,
+  ) => Promise<void> = (directory, observe, ready, configRoot) =>
     runPrivateLocalService(
       directory,
       undefined,
@@ -30,7 +36,7 @@ export async function runLocalServiceWorker(
       undefined,
       undefined,
       undefined,
-      undefined,
+      configRoot,
       observe,
       ready,
     ),
@@ -41,7 +47,7 @@ export async function runLocalServiceWorker(
     throw new Error("Local service worker needs its process owner");
   // Shared slots: heartbeat sequence, capture failure, listener readiness.
   const heartbeat = new BigInt64Array(input.heartbeat);
-  const capture = createServiceStreamCapture(input.directory);
+  const capture = createServiceStreamCapture(input.directory, input.configRoot);
   if (capture.failed()) Atomics.store(heartbeat, 1, 1n);
   // The supervisor relays the process's signal. The listener is stopped through
   // its own handle: emitting the signal here would also reach Miniflare's exit
@@ -70,6 +76,7 @@ export async function runLocalServiceWorker(
         beat();
         Atomics.store(heartbeat, 2, 1n);
       },
+      input.configRoot,
     );
   } finally {
     clearInterval(timer);

@@ -1,5 +1,5 @@
 import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
-import { logEvent } from "../src/log-event.js";
+import { createLocalFailureLogger } from "../src/log-event.js";
 import assert from "node:assert/strict";
 import {
   mkdir,
@@ -162,6 +162,8 @@ async function assertIncompatibleStoreRefusal(
     }
   }
 }
+
+const logEvent = createLocalFailureLogger(capturePrivateLocalConfigRoot());
 
 it(
   "an unreadable Local identity is a typed in-place refusal over HTTP and the Session clients",

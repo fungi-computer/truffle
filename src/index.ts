@@ -134,3 +134,8 @@ export {
 } from "./private-computer-ssh.js";
 
 export { runTrackerGitCredential } from "./tracker-git-credential.js";
+
+export {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";

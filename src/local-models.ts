@@ -24,7 +24,10 @@ import { createFungiAccountCredentialStore } from "./private-fungi-account.js";
 import { createFungiModelProvider } from "./private-fungi-model-provider.js";
 import { retainSubscriptionIdentity } from "./subscription-identity.js";
 import { registerSubscriptionTurnOwner } from "./subscription-turn.js";
-import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { defaultCredentialHome } from "./private-file-credential-store.js";
 
 /** Local credentials belong to the one person who owns this machine. */
@@ -172,6 +175,7 @@ async function readExtensionLogins(
 }
 
 export type PrivateModelsOptions = Readonly<{
+  configRoot?: PrivateLocalConfigRoot;
   /** Pi providers to offer instead of Pi's built-in list. */
   providers?: readonly Provider[];
   /** Where an extension's refusal or load failure goes. Defaults to stderr. */
@@ -200,9 +204,11 @@ export async function openPrivateModels(
   // the separately bundled service worker) does not contain. Register its
   // static loaders wherever Local builds a model collection.
   registerBunOAuthFlows();
+  const configRoot =
+    providerOptions.configRoot ?? capturePrivateLocalConfigRoot();
   const options = {
-    credentialPath:
-      credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
+    configRoot,
+    credentialPath: credentialPath ?? configRoot.credentialPath,
   };
   const home = defaultCredentialHome(options.credentialPath);
   const report = providerOptions.report ?? reportToStderr;

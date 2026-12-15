@@ -1,3 +1,7 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { statSync } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -15,7 +19,7 @@ import {
   localAgentFolderSchema,
   resolveAgentFolder,
 } from "./private-local-sandbox-policy.js";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import {
   readSessionSummaries,
   readWoodstockStoreProtocol,
@@ -127,7 +131,11 @@ export type LocalStoreVisibility = "active" | "archived" | "all";
  * Whether a store's Agent is archived. A store this cannot read counts as
  * not archived, so discovery still reports it as a problem.
  */
-export function isArchivedStore(path: string): boolean {
+export function isArchivedStore(
+  path: string,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
+): boolean {
+  const logEvent = createLocalFailureLogger(configRoot);
   try {
     return readPrivateLocalAgentProfile(path).archived;
   } catch (cause) {
@@ -140,6 +148,7 @@ export function isArchivedStore(path: string): boolean {
 export async function listPrivateLocalAgentStores(
   root: string,
   visibility: LocalStoreVisibility = "active",
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<readonly string[]> {
   const candidates = await immediateStoreCandidates(root, ".fungi/agents");
   const paths = new Set<string>();
@@ -148,7 +157,7 @@ export async function listPrivateLocalAgentStores(
       const path = await realpath(candidate.path);
       if (
         visibility === "all" ||
-        isArchivedStore(path) === (visibility === "archived")
+        isArchivedStore(path, configRoot) === (visibility === "archived")
       )
         paths.add(path);
     } catch (cause) {
@@ -378,12 +387,14 @@ export async function readPrivateLocalSessionSummaries(
 export async function readPrivateLocalSessionDiscovery(
   invocationRoot: string,
   request: PrivateLocalDiscoveryOptions = {},
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ) {
   request.signal?.throwIfAborted();
   const root = await realpath(resolve(invocationRoot));
   const paths = await listPrivateLocalAgentStores(
     root,
     request.archived === true ? "archived" : "active",
+    configRoot,
   );
   const discovered: LocalSummary[] = [];
   const agents: PrivateLocalAgentChoice[] = [];

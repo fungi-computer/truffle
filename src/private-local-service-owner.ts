@@ -343,6 +343,7 @@ export function createLocalServiceOwners(
     return undefined;
   }
   const mesh = meshLinksFactory({
+    configRoot,
     credentialPath: configRoot.credentialPath,
     receive: async (record, envelope) => {
       if (envelope.kind === "machineDirectory") {
@@ -474,6 +475,7 @@ export function createLocalServiceOwners(
         selected === undefined
           ? undefined
           : readFungiMcpSelection(selected, {
+              configRoot,
               credentialPath: configRoot.credentialPath,
             }),
       clientPath: captured.clientPath,
@@ -672,7 +674,7 @@ export function createLocalServiceOwners(
   ): Promise<Value> {
     const release = await gateFor(owner.databasePath).lease();
     try {
-      if (isArchivedStore(owner.databasePath))
+      if (isArchivedStore(owner.databasePath, configRoot))
         throw new AgentArchiveRefused(
           "archived",
           `Agent ${owner.agentId} is archived; unarchive it to work with it`,
@@ -1035,17 +1037,17 @@ export function createLocalServiceOwners(
     const projectOwner = owners.get(`project:${invocationRoot}`);
     if (projectOwner !== undefined)
       return (await projectOwner).runtime.databasePath;
-    const stores = (await listPrivateLocalAgentStores(invocationRoot)).filter(
-      (path) => {
-        try {
-          readPrivateLocalAgentProfile(path);
-          return true;
-        } catch (cause) {
-          if (!(cause instanceof LocalStoreSchemaError)) throw cause;
-          return false;
-        }
-      },
-    );
+    const stores = (
+      await listPrivateLocalAgentStores(invocationRoot, "active", configRoot)
+    ).filter((path) => {
+      try {
+        readPrivateLocalAgentProfile(path);
+        return true;
+      } catch (cause) {
+        if (!(cause instanceof LocalStoreSchemaError)) throw cause;
+        return false;
+      }
+    });
     ensureRunning();
     if (stores.length > 1)
       throw new LocalAgentSelectionAmbiguous(
@@ -1066,7 +1068,11 @@ export function createLocalServiceOwners(
     if (selection.mode !== undefined && databasePath !== undefined) {
       const child = readPrivateLocalAgentProfile(databasePath);
       if (child.createdBy !== null) {
-        const stores = await listPrivateLocalAgentStores(invocationRoot);
+        const stores = await listPrivateLocalAgentStores(
+          invocationRoot,
+          "active",
+          configRoot,
+        );
         const creatorPath = stores.find(
           (path) => basename(dirname(path)) === child.createdBy,
         );
@@ -1087,6 +1093,7 @@ export function createLocalServiceOwners(
       selection.fungiMcp === undefined
         ? undefined
         : readFungiMcpSelection(selection.fungiMcp, {
+            configRoot,
             credentialPath: configRoot.credentialPath,
           });
     ensureRunning();
@@ -1303,6 +1310,7 @@ export function createLocalServiceOwners(
       const paths = await listPrivateLocalAgentStores(
         invocationRoot,
         visibility,
+        configRoot,
       );
       signal.throwIfAborted();
       const result = new Map<string, string>();
@@ -2024,6 +2032,7 @@ export function createLocalServiceOwners(
       (agentId, requestSignal) => control.owner(agentId, requestSignal, true),
       input,
       signal,
+      configRoot,
     );
   }
 
@@ -2076,7 +2085,11 @@ export function createLocalServiceOwners(
   ): Promise<StopAllResult> {
     ensureRunning();
     const invocationRoot = await realpath(request.invocationRoot);
-    const paths = await listPrivateLocalAgentStores(invocationRoot, "all");
+    const paths = await listPrivateLocalAgentStores(
+      invocationRoot,
+      "all",
+      configRoot,
+    );
     if (paths.length > 4_096)
       throw new Error(
         "Too many Agent stores to stop safely in one request; no cascade was started",

@@ -1,3 +1,7 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import * as Schema from "effect/Schema";
 import { z } from "zod";
 import {
@@ -10,7 +14,7 @@ import {
   readAgentSchedulePage,
 } from "@fungi.computer/shiitake-extensions/schedules/client";
 import type { SessionAgent } from "@fungi.computer/session-wire";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 
 /** Private service ingress, never a Team/member or machine-link request. */
 export const localScheduleListInputSchema = z.strictObject({
@@ -49,7 +53,9 @@ export async function readLocalSchedulePage(
   }>,
   input: z.output<typeof localScheduleListInputSchema>,
   signal: AbortSignal,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<LocalSchedulePage> {
+  const logEvent = createLocalFailureLogger(configRoot);
   signal.throwIfAborted();
   const candidates = agentIds
     .filter((agentId) =>

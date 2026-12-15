@@ -1,3 +1,4 @@
+import { capturePrivateLocalConfigRoot } from "../../src/private-local-config-root.js";
 // The Local service as `fungi` runs it: a supervisor on the main thread and the
 // listener in a worker, relayed SIGTERM by message. The worker holds a live
 // Miniflare, as it does while a sandboxed command runs.
@@ -16,7 +17,12 @@ if (isMainThread) {
   const heartbeat = new SharedArrayBuffer(24);
   const worker = new Worker(new URL(import.meta.url), {
     argv: [directory],
-    workerData: { directory, heartbeat, heartbeatIntervalMs: 25 },
+    workerData: {
+      directory,
+      configRoot: capturePrivateLocalConfigRoot(),
+      heartbeat,
+      heartbeatIntervalMs: 25,
+    },
   });
   await runPrivateLocalServiceProcess(directory, {
     worker,

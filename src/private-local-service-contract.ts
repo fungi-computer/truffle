@@ -174,8 +174,8 @@ export type PrivateLocalServiceManager = Readonly<{
    * registered one and start this build's. Once this client has reached a
    * service it keeps any service of its protocol and throws
    * `LocalServiceUpdated` for another protocol. Every request starts here.
-   * A diagnostic start with replaceRunning=false reports any registered
-   * service without stopping it; only an absent registration may start one.
+   * A diagnostic start with replaceRunning=false preserves live services.
+   * A registration whose process is proven gone can be cleared before startup.
    */
   start: (
     options?: PrivateLocalServiceRequestOptions &

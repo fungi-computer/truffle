@@ -1,3 +1,4 @@
+import { capturePrivateLocalConfigRoot } from "../../src/private-local-config-root.js";
 import { createPrivateLocalComputerProcesses } from "../../src/private-local-computer-processes.js";
 
 // A stand-in service: owns one running command group, reports it, then waits
@@ -12,7 +13,10 @@ if (root === undefined || home === undefined)
   throw new Error("Missing fixture directories");
 // The command to run; a test passes its own to leave processes in other groups.
 const command = process.argv[4] ?? "sleep 600";
-const processes = createPrivateLocalComputerProcesses(root, home);
+const processes = createPrivateLocalComputerProcesses(
+  root,
+  capturePrivateLocalConfigRoot(home),
+);
 const started = await processes
   .scope("fixture")
   .start({ kind: "shell", command }, root, process.env.PATH ?? "");

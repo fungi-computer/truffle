@@ -1,3 +1,4 @@
+import { capturePrivateLocalConfigRoot } from "../src/private-local-config-root.js";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
@@ -16,7 +17,11 @@ it("reports unusable family identity without exposing the token", () => {
   syncBuiltinESMExports();
   try {
     expect(
-      loginIdentity("https://hub.test", "fixture-opaque-token"),
+      loginIdentity(
+        "https://hub.test",
+        "fixture-opaque-token",
+        capturePrivateLocalConfigRoot(),
+      ),
     ).toBeUndefined();
     expect(report).toHaveBeenCalledOnce();
     expect(report.mock.calls[0]?.[1]).toContain(
@@ -36,7 +41,10 @@ it("reports unusable family identity without exposing the token", () => {
 it("retains the latest logout when the private journal fills, reporting oldest eviction", async () => {
   const root = await mkdtemp(join(tmpdir(), "pending-logout-cap-"));
   const credentialPath = join(root, "credentials.json");
-  const journal = pendingLogouts(credentialPath);
+  const journal = pendingLogouts(
+    credentialPath,
+    capturePrivateLocalConfigRoot(root),
+  );
   const identity = {
     issuer: "https://hub.test",
     userId: "account-a",

@@ -1,3 +1,7 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type {
@@ -21,7 +25,7 @@ import type {
   LocalMachineEnrollment,
   MachineEnrollmentAuthority,
 } from "./private-local-mesh-record.js";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 
 export type EnrolledLocalMachine = Extract<
   LocalMachineEnrollment,
@@ -49,6 +53,7 @@ type ServiceLink = {
 export function createLocalMeshLinks(
   options: {
     credentialPath: string;
+    configRoot?: PrivateLocalConfigRoot;
     receive: (
       record: EnrolledLocalMachine,
       envelope: PostEnvelope,
@@ -62,6 +67,9 @@ export function createLocalMeshLinks(
     random: Math.random,
   },
 ) {
+  const logEvent = createLocalFailureLogger(
+    options.configRoot ?? capturePrivateLocalConfigRoot(),
+  );
   const account = createLocalMachineEnrollmentAccount(options.credentialPath);
   const links = new Map<string, ServiceLink>();
   let stopping = false;

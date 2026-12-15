@@ -20,7 +20,10 @@ import {
 import { openPrivateModels } from "./local-models.js";
 import { modelCredentialPermission } from "@fungi.computer/veil/model-credentials";
 import { createPrivateCredentialStore } from "./private-file-credential-store.js";
-import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 export { maximumCredentialStringLength as localAuthInputLimit } from "./private-file-credential-store.js";
 
 export type LocalAuthModels = Pick<
@@ -71,6 +74,7 @@ export type SignalProcess = {
 };
 
 export type LocalAuthCliOptions = {
+  configRoot?: PrivateLocalConfigRoot;
   /** Credential/device custody selected by the host before presenting auth. */
   credentialPath?: string;
   models?: LocalAuthModels;
@@ -712,8 +716,8 @@ export async function runLocalAuthCli(
     output.write(`${usage()}\n`);
     return { kind: "completed" };
   }
-  const credentialPath =
-    options.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath;
+  const configRoot = options.configRoot ?? capturePrivateLocalConfigRoot();
+  const credentialPath = options.credentialPath ?? configRoot.credentialPath;
   const controller = new AbortController();
   const signals = options.signals ?? process;
   const abort = () => {
@@ -732,7 +736,8 @@ export async function runLocalAuthCli(
         : () => Promise.resolve([]));
     return await runCommand(
       command,
-      options.models ?? (await openPrivateModels(credentialPath)),
+      options.models ??
+        (await openPrivateModels(credentialPath, { configRoot })),
       options.interaction?.signal === undefined
         ? controller.signal
         : AbortSignal.any([controller.signal, options.interaction.signal]),

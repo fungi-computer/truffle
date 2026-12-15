@@ -1,4 +1,8 @@
 import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
+import {
   readStoredAttention,
   readStoredSessionStates,
   readStoredSessionParent,
@@ -11,7 +15,7 @@ import { existsSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import * as Effect from "effect/Effect";
 import { z } from "zod";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import {
   listPrivateLocalAgentStores,
   LocalStoreSchemaError,
@@ -127,7 +131,9 @@ function busy(cause: unknown): boolean {
 export async function readBoardAgent(
   agentId: string,
   databasePath: string,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<BoardAgent | undefined> {
+  const logEvent = createLocalFailureLogger(configRoot);
   const none = new Map<string, readonly SessionAttention[]>();
   let name: string;
   let owned: boolean;
@@ -214,10 +220,13 @@ export async function readBoardAgent(
 /** Every Agent store under a project folder, as the Board reads them. */
 export async function readBoardAgents(
   root: string,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<readonly BoardAgent[]> {
-  const stores = await listPrivateLocalAgentStores(root, "all");
+  const stores = await listPrivateLocalAgentStores(root, "all", configRoot);
   const agents = await Promise.all(
-    stores.map((path) => readBoardAgent(basename(dirname(path)), path)),
+    stores.map((path) =>
+      readBoardAgent(basename(dirname(path)), path, configRoot),
+    ),
   );
   return agents.flatMap((agent) => (agent === undefined ? [] : [agent]));
 }

@@ -926,9 +926,8 @@ export function createPrivateLocalModelSource(
       signal: AbortSignal,
     ) => Promise<void>;
   }> {
-  const logEvent = createLocalFailureLogger(
-    defaults?.configRoot ?? capturePrivateLocalConfigRoot(),
-  );
+  const configRoot = defaults?.configRoot ?? capturePrivateLocalConfigRoot();
+  const logEvent = createLocalFailureLogger(configRoot);
   const model =
     modelId === undefined || providerId === undefined
       ? undefined
@@ -958,6 +957,7 @@ export function createPrivateLocalModelSource(
   ) => {
     const startup = await resolveLocalStartupChoice({
       models,
+      configRoot,
       session: preference,
       agent: agentPreference(),
       signal,
@@ -1432,7 +1432,7 @@ export async function createPrivateLocalTools(
     sandbox,
     currentMode,
   );
-  const processes = createPrivateLocalComputerProcesses(root, configRoot.home);
+  const processes = createPrivateLocalComputerProcesses(root, configRoot);
   const computerSources =
     sessionPath === undefined
       ? [
@@ -1496,7 +1496,7 @@ export async function createPrivateLocalTools(
     const archive =
       storeDirectory === undefined
         ? { roster: [], grants: [] }
-        : localArchiveHandoff(storeDirectory, installed.grants);
+        : localArchiveHandoff(storeDirectory, installed.grants, logEvent);
     const composed =
       subagents === undefined
         ? base
@@ -1753,7 +1753,8 @@ export async function openPrivateLocalRuntimeHost(
   const configRoot = input.configRoot ?? capturePrivateLocalConfigRoot();
   const logEvent = createLocalFailureLogger(configRoot);
   const models =
-    suppliedModels ?? (await openPrivateModels(configRoot.credentialPath));
+    suppliedModels ??
+    (await openPrivateModels(configRoot.credentialPath, { configRoot }));
   const root = await realpath(resolve(input.invocationRoot));
   await ensurePrivateLocalGitExclude(root);
   const selectedProviderId = input.providerId;
@@ -1926,6 +1927,7 @@ export async function openPrivateLocalRuntimeHost(
       input.mail === undefined || input.agentControl === undefined
         ? undefined
         : createPrivateLocalDelegation({
+            configRoot,
             agentId,
             storage: store,
             directory: input.agentControl,
@@ -1987,7 +1989,7 @@ export async function openPrivateLocalRuntimeHost(
     if (input.agentControl !== undefined) {
       projectDirectory = {
         ...input.agentControl,
-        models: (signal) => listOfferedLocalModels(models, signal),
+        models: (signal) => listOfferedLocalModels(models, signal, configRoot),
       };
       if (delegation !== undefined)
         projectDirectory = {

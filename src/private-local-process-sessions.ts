@@ -1,6 +1,10 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -25,7 +29,11 @@ function hasCode(cause: unknown, code: number | string): boolean {
   return cause instanceof Error && "code" in cause && cause.code === code;
 }
 
-function missingTool(tool: "pkill" | "pgrep"): false {
+function missingTool(
+  tool: "pkill" | "pgrep",
+  configRoot: PrivateLocalConfigRoot,
+): false {
+  const logEvent = createLocalFailureLogger(configRoot);
   logEvent("process-sessions.tool", new Error(`${tool} is not installed`));
   return false;
 }
@@ -34,6 +42,7 @@ function missingTool(tool: "pkill" | "pgrep"): false {
 export async function signalSession(
   sessionId: number,
   signal: "TERM" | "KILL",
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<boolean> {
   try {
     await execFileAsync("pkill", [`-${signal}`, "-s", checked(sessionId)], {
@@ -42,7 +51,7 @@ export async function signalSession(
     return true;
   } catch (cause) {
     if (hasCode(cause, 1)) return false;
-    if (hasCode(cause, "ENOENT")) return missingTool("pkill");
+    if (hasCode(cause, "ENOENT")) return missingTool("pkill", configRoot);
     throw cause;
   }
 }
@@ -51,19 +60,24 @@ export async function signalSession(
 export function signalSessionNow(
   sessionId: number,
   signal: "TERM" | "KILL",
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): boolean {
   const result = spawnSync("pkill", [`-${signal}`, "-s", checked(sessionId)], {
     timeout: 5_000,
   });
   if (result.error !== undefined) {
-    if (hasCode(result.error, "ENOENT")) return missingTool("pkill");
+    if (hasCode(result.error, "ENOENT"))
+      return missingTool("pkill", configRoot);
     throw result.error;
   }
   return result.status === 0;
 }
 
 /** Whether any process of the session still exists. */
-export async function sessionAlive(sessionId: number): Promise<boolean> {
+export async function sessionAlive(
+  sessionId: number,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
+): Promise<boolean> {
   try {
     await execFileAsync("pgrep", ["-s", checked(sessionId)], {
       timeout: 5_000,
@@ -71,7 +85,7 @@ export async function sessionAlive(sessionId: number): Promise<boolean> {
     return true;
   } catch (cause) {
     if (hasCode(cause, 1)) return false;
-    if (hasCode(cause, "ENOENT")) return missingTool("pgrep");
+    if (hasCode(cause, "ENOENT")) return missingTool("pgrep", configRoot);
     throw cause;
   }
 }

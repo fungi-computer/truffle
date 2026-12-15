@@ -1,6 +1,9 @@
 import process from "node:process";
 import { fungiAccountFetch } from "./private-fungi-account.js";
-import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { FungiSignInRequiredError } from "./private-fungi-auth-error.js";
 import {
   hasApi,
@@ -16,7 +19,7 @@ import {
   subscriptionKillSwitchFrom,
 } from "@fungi.computer/veil/model-credentials";
 import { z } from "zod";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import { parseFungiMcpEndpoint } from "./private-fungi-mcp-endpoint.js";
 
 const refusalSchema = z.object({
@@ -90,11 +93,14 @@ export function fungiModelFetch(
   teamName: string,
   fetchImpl: FetchFunction = globalThis.fetch,
   credentialPath: string = capturePrivateLocalConfigRoot().credentialPath,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): FetchFunction {
+  const logEvent = createLocalFailureLogger(configRoot);
   const base = parseFungiMcpEndpoint(baseUrl);
   if (!/^\/api\/v1\/teams\/[^/]+$/u.test(base.pathname))
     throw new Error("Fungi model requests require a selected Team");
   const accountOptions = {
+    configRoot,
     fetch: fetchImpl,
     credentialPath,
   };
@@ -150,6 +156,7 @@ export function fungiModelFetch(
 export function createFungiModelApi(
   resolveTeamName: (baseUrl: string) => Promise<string>,
   credentialPath: string = capturePrivateLocalConfigRoot().credentialPath,
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): ProviderStreams {
   const fetchFor = (
     baseUrl: string,
@@ -166,6 +173,7 @@ export function createFungiModelApi(
           teamName,
           fetchImpl,
           credentialPath,
+          configRoot,
         )(input, init);
       },
       { preconnect: fetchImpl.preconnect },

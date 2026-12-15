@@ -1,5 +1,9 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
-import { logEvent } from "./log-event.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import type {
   Accepted,
   CancelResult,
@@ -50,6 +54,7 @@ export type PrivateLocalMailRouting = Readonly<{
 export function createPrivateLocalDelegation(
   input: Readonly<{
     agentId: string;
+    configRoot?: PrivateLocalConfigRoot;
     storage: Parameters<typeof createFleetDelegation>[0]["storage"];
     directory: Pick<AgentControlDirectory, "list" | "open">;
     routing: PrivateLocalMailRouting;
@@ -86,6 +91,9 @@ export function createPrivateLocalDelegation(
     }>;
   }>,
 ) {
+  const logEvent = createLocalFailureLogger(
+    input.configRoot ?? capturePrivateLocalConfigRoot(),
+  );
   const fleet = createFleetDelegation({
     storage: input.storage,
     deliver: input.routing.deliver,

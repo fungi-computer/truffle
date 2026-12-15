@@ -80,7 +80,7 @@ it("keeps a managed background process in selected home A after ambient HOME bec
   const selected = capturePrivateLocalConfigRoot(homeA);
   // Construct under B to prove injection, not just capture of the ambient home.
   process.env.HOME = homeB;
-  const processes = createPrivateLocalComputerProcesses(project, selected.home);
+  const processes = createPrivateLocalComputerProcesses(project, selected);
   try {
     await Promise.all([homeA, homeB, project].map((path) => mkdir(path)));
     const computer = await createPrivateInvocationComputer(

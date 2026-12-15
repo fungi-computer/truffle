@@ -1,3 +1,7 @@
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
 import { Buffer } from "node:buffer";
 import { generateKeyPairSync } from "node:crypto";
 import { realpath } from "node:fs/promises";
@@ -68,11 +72,14 @@ export async function enrollPrivateLocalMesh(
   raw: z.infer<typeof localMeshJoinSchema>,
   options: {
     account: LocalMachineEnrollmentAccount;
+    configRoot?: PrivateLocalConfigRoot;
     credentialPath: string;
     fetch?: typeof globalThis.fetch;
     signal?: AbortSignal;
   },
 ) {
+  const configRoot = options.configRoot ?? capturePrivateLocalConfigRoot();
+  options = { ...options, configRoot };
   const input = localMeshJoinSchema.parse(raw);
   const endpoint = parseFungiMcpEndpoint(input.origin);
   if (endpoint.pathname !== "/")
@@ -92,7 +99,11 @@ export async function enrollPrivateLocalMesh(
       throw new Error("Sign in to this Fungi issuer before joining a machine");
   }
   const invocationRoot = await realpath(resolve(input.invocationRoot));
-  const stores = await listPrivateLocalAgentStores(invocationRoot);
+  const stores = await listPrivateLocalAgentStores(
+    invocationRoot,
+    "active",
+    configRoot,
+  );
   const selected = input.agents.map((localAgentId) => {
     const databasePath = stores.find(
       (path) => basename(dirname(path)) === localAgentId,

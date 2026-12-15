@@ -704,132 +704,146 @@ test.each([401, 403])(
   },
 );
 
-test("TUI Fungi login carries a real device flow through Pi and the auth RPC", async () => {
-  const home = await mkdtemp(join(tmpdir(), "fungi-tui-device-")),
-    credentialPath = join(home, "credentials.json"),
-    issuer = "https://hub.test";
-  await createPrivateCredentialStore(credentialPath).modify("fungi", () =>
-    Promise.resolve({
-      type: "oauth",
-      access: "",
-      refresh: "",
-      expires: 0,
-      issuer,
-      clientId: "fungi-cli",
-    }),
-  );
-  const token = new UnsecuredJWT({
-    sub: "user-1",
-    "https://fungi.computer/oauth/login": "login-1",
-  }).encode();
-  const calls: string[] = [];
-  const fetch = async (input: string | URL, init?: RequestInit) => {
-    const path = new URL(input).pathname;
-    calls.push(path);
-    const body = new URLSearchParams(await new Response(init?.body).text());
-    if (path === "/api/auth/device/code")
-      assert.equal(body.get("client_id"), "fungi-device");
-    if (path === "/api/auth/oauth2/token")
-      assert.equal(
-        body.get("grant_type"),
-        "urn:ietf:params:oauth:grant-type:device_code",
-      );
-    if (init?.method === "HEAD") return new Response(null, { status: 200 });
-    if (path === "/api/auth/device/code")
-      return Response.json({
-        device_code: "synthetic-device-secret",
-        user_code: "BCDFGHJK",
-        verification_uri: issuer + "/device",
-        verification_uri_complete: issuer + "/device?user_code=BCDFGHJK",
-        expires_in: 600,
-        interval: 1,
-      });
-    if (path === "/api/auth/oauth2/token")
-      return Response.json({
-        access_token: token,
-        refresh_token: "synthetic-refresh",
-        token_type: "Bearer",
-        expires_in: 3600,
-      });
-    if (path === "/.well-known/oauth-authorization-server")
-      return Response.json({
+test.each(["approved", "expired"])(
+  "TUI Fungi login carries a real device flow through Pi and the auth RPC (%s)",
+  async (outcome) => {
+    const home = await mkdtemp(join(tmpdir(), "fungi-tui-device-")),
+      credentialPath = join(home, "credentials.json"),
+      issuer = "https://hub.test";
+    await createPrivateCredentialStore(credentialPath).modify("fungi", () =>
+      Promise.resolve({
+        type: "oauth",
+        access: "",
+        refresh: "",
+        expires: 0,
         issuer,
-        authorization_endpoint: issuer + "/api/auth/oauth2/authorize",
-        token_endpoint: issuer + "/api/auth/oauth2/token",
-        revocation_endpoint: issuer + "/api/auth/oauth2/revoke",
-        response_types_supported: ["code"],
-      });
-    if (path === "/api/v1/teams")
-      return Response.json({
-        kind: "accepted",
-        items: [{ teamId: "team-1", handle: "one", name: "One" }],
-        nextCursor: null,
-      });
-    return new Response(null, { status: 404 });
-  };
-  const config = { credentialPath, fetch };
-  const models = createModels({
-    credentials: createFungiAccountCredentialStore(config),
-  });
-  models.setProvider(
-    createProvider({
-      id: "fungi",
-      models: [],
-      auth: {
-        oauth: createFungiAccountOAuth({
-          ...config,
-          browserAvailable: () => false,
-        }),
-      },
-      api: { stream, streamSimple },
-    }),
-  );
-  const controller = new AbortController();
-  const events: Parameters<AuthInteraction["notify"]>[0][] = [];
-  try {
-    await withService(
-      (args, options) => runLocalAuthCli(args, { ...options, models }),
-      async (manager) => {
-        await manager.auth(
-          { command: "login", provider: "fungi", authType: "oauth" },
-          {
-            signal: controller.signal,
-            prompt: () =>
-              Promise.reject(new Error("No browser prompt expected")),
-            notify: (event) => {
-              events.push(event);
-              if (event.type === "auth_url") controller.abort();
-            },
-          },
+        clientId: "fungi-cli",
+      }),
+    );
+    const token = new UnsecuredJWT({
+      sub: "user-1",
+      "https://fungi.computer/oauth/login": "login-1",
+    }).encode();
+    const calls: string[] = [];
+    const fetch = async (input: string | URL, init?: RequestInit) => {
+      const path = new URL(input).pathname;
+      calls.push(path);
+      const body = new URLSearchParams(await new Response(init?.body).text());
+      if (path === "/api/auth/device/code")
+        assert.equal(body.get("client_id"), "fungi-device");
+      if (path === "/api/auth/oauth2/token")
+        assert.equal(
+          body.get("grant_type"),
+          "urn:ietf:params:oauth:grant-type:device_code",
         );
-      },
-    );
-    assert.deepEqual(
-      events.filter((event) => event.type === "device_code"),
-      [
-        {
-          type: "device_code",
-          userCode: "BCDFGHJK",
-          verificationUri: issuer + "/device",
-          openBrowserOnConfirm: false,
-          expiresInSeconds: 600,
+      if (init?.method === "HEAD") return new Response(null, { status: 200 });
+      if (path === "/api/auth/device/code")
+        return Response.json({
+          device_code: "synthetic-device-secret",
+          user_code: "BCDFGHJK",
+          verification_uri: issuer + "/device",
+          verification_uri_complete: issuer + "/device?user_code=BCDFGHJK",
+          expires_in: 600,
+          interval: 1,
+        });
+      if (path === "/api/auth/oauth2/token" && outcome === "expired")
+        return Response.json({ error: "expired_token" }, { status: 400 });
+      if (path === "/api/auth/oauth2/token")
+        return Response.json({
+          access_token: token,
+          refresh_token: "synthetic-refresh",
+          token_type: "Bearer",
+          expires_in: 3600,
+        });
+      if (path === "/.well-known/oauth-authorization-server")
+        return Response.json({
+          issuer,
+          authorization_endpoint: issuer + "/api/auth/oauth2/authorize",
+          token_endpoint: issuer + "/api/auth/oauth2/token",
+          revocation_endpoint: issuer + "/api/auth/oauth2/revoke",
+          response_types_supported: ["code"],
+        });
+      if (path === "/api/v1/teams")
+        return Response.json({
+          kind: "accepted",
+          items: [{ teamId: "team-1", handle: "one", name: "One" }],
+          nextCursor: null,
+        });
+      return new Response(null, { status: 404 });
+    };
+    const config = { credentialPath, fetch };
+    const models = createModels({
+      credentials: createFungiAccountCredentialStore(config),
+    });
+    models.setProvider(
+      createProvider({
+        id: "fungi",
+        models: [],
+        auth: {
+          oauth: createFungiAccountOAuth({
+            ...config,
+            browserAvailable: () => false,
+          }),
         },
-      ],
+        api: { stream, streamSimple },
+      }),
     );
-    assert.equal(
-      events.some((event) => event.type === "auth_url"),
-      false,
-    );
-    assert.equal(
-      calls.some((path) => path.includes("authorize")),
-      false,
-    );
-    const saved =
-      await createPrivateCredentialStore(credentialPath).read("fungi");
-    assert.ok(saved?.type === "oauth");
-    assert.equal(saved.access, token);
-    assert.equal(saved.refresh, "synthetic-refresh");
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
+    const controller = new AbortController();
+    const events: Parameters<AuthInteraction["notify"]>[0][] = [];
+    try {
+      await withService(
+        (args, options) => runLocalAuthCli(args, { ...options, models }),
+        async (manager) => {
+          const signingIn = manager.auth(
+            { command: "login", provider: "fungi", authType: "oauth" },
+            {
+              signal: controller.signal,
+              prompt: () =>
+                Promise.reject(new Error("No browser prompt expected")),
+              notify: (event) => {
+                events.push(event);
+                if (event.type === "auth_url") controller.abort();
+              },
+            },
+          );
+          if (outcome === "expired")
+            await assert.rejects(signingIn, {
+              message:
+                "The code expired before it was approved. Run /login again.",
+            });
+          else await signingIn;
+        },
+      );
+      assert.deepEqual(
+        events.filter((event) => event.type === "device_code"),
+        [
+          {
+            type: "device_code",
+            userCode: "BCDFGHJK",
+            verificationUri: issuer + "/device",
+            openBrowserOnConfirm: false,
+            expiresInSeconds: 600,
+          },
+        ],
+      );
+      assert.equal(
+        events.some((event) => event.type === "auth_url"),
+        false,
+      );
+      assert.equal(
+        calls.some((path) => path.includes("authorize")),
+        false,
+      );
+      const saved =
+        await createPrivateCredentialStore(credentialPath).read("fungi");
+      assert.ok(saved?.type === "oauth");
+      assert.equal(saved.access, outcome === "expired" ? "" : token);
+      assert.equal(
+        saved.refresh,
+        outcome === "expired" ? "" : "synthetic-refresh",
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);

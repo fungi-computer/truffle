@@ -1,4 +1,8 @@
-import { logEvent } from "./log-event.js";
+import {
+  capturePrivateLocalConfigRoot,
+  type PrivateLocalConfigRoot,
+} from "./private-local-config-root.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import { Hono } from "hono";
 import * as Schema from "effect/Schema";
 import { createSessionClient } from "@fungi.computer/session-wire";
@@ -49,7 +53,9 @@ async function capturePrivateShiitakeCloseFailure(
   failures: Error[],
   close: () => Promise<void>,
   message: string,
+  configRoot: PrivateLocalConfigRoot,
 ): Promise<void> {
+  const logEvent = createLocalFailureLogger(configRoot);
   try {
     await close();
   } catch (cause) {
@@ -63,23 +69,27 @@ async function closePrivateShiitakeResources(
   client: SessionAgent | undefined,
   server: PrivateLocalShiitakeServer | undefined,
   owner: PrivateLocalRuntimeOwner,
+  configRoot: PrivateLocalConfigRoot,
 ): Promise<void> {
   if (client !== undefined)
     await capturePrivateShiitakeCloseFailure(
       failures,
       client.close,
       "Private Shiitake client close failed",
+      configRoot,
     );
   if (server !== undefined)
     await capturePrivateShiitakeCloseFailure(
       failures,
       server.close,
       "Private Shiitake server close failed",
+      configRoot,
     );
   await capturePrivateShiitakeCloseFailure(
     failures,
     owner.close,
     "Private Shiitake owner close failed",
+    configRoot,
   );
 }
 
@@ -105,7 +115,8 @@ export async function openPrivateLocalShiitakeHost(
   openHost: typeof openPrivateLocalRuntimeHost = openPrivateLocalRuntimeHost,
   eventSource?: SessionEventSourceConstructor,
 ): Promise<PrivateLocalShiitakeHost> {
-  const owner = await openHost(input);
+  const configRoot = input.configRoot ?? capturePrivateLocalConfigRoot();
+  const owner = await openHost({ ...input, configRoot });
   const routes = createSessionHttpRoutes(
     (sessionId) => owner.getSession(sessionId, undefined, "person"),
     owner.listSessions,
@@ -141,6 +152,7 @@ export async function openPrivateLocalShiitakeHost(
             mountedClient,
             mountedServer,
             owner,
+            configRoot,
           );
           if (failures.length > 0)
             throw aggregatePrivateShiitakeFailures(
@@ -158,7 +170,13 @@ export async function openPrivateLocalShiitakeHost(
         "Private Shiitake host initialization failed",
       ),
     ];
-    await closePrivateShiitakeResources(failures, client, server, owner);
+    await closePrivateShiitakeResources(
+      failures,
+      client,
+      server,
+      owner,
+      configRoot,
+    );
     throw aggregatePrivateShiitakeFailures(
       failures,
       "Private Shiitake host initialization failed",
@@ -175,6 +193,7 @@ const decodeLocalWorkerName = Schema.decodeUnknownResult(localWorkerNameSchema);
 type PrivateLocalWorkerOwner = Readonly<{
   name: string;
   owner: PrivateLocalRuntimeOwner;
+  configRoot: PrivateLocalConfigRoot;
 }>;
 
 /** Explicit static input for one independently owned local worker route. */
@@ -223,18 +242,21 @@ async function closePrivateLocalWorkerBatch(
   failures: Error[],
   server: PrivateLocalShiitakeServer | undefined,
   owners: readonly PrivateLocalWorkerOwner[],
+  configRoot: PrivateLocalConfigRoot,
 ): Promise<void> {
   if (server !== undefined)
     await capturePrivateShiitakeCloseFailure(
       failures,
       server.close,
       "Private Shiitake worker server close failed",
+      configRoot,
     );
-  for (const { owner } of owners)
+  for (const { owner, configRoot } of owners)
     await capturePrivateShiitakeCloseFailure(
       failures,
       owner.close,
       "Private Shiitake worker owner close failed",
+      configRoot,
     );
 }
 
@@ -244,7 +266,12 @@ export async function openPrivateLocalShiitakeWorkerBatch(
   openServer: PrivateLocalShiitakeServerOpener,
   openHost: typeof openPrivateLocalRuntimeHost = openPrivateLocalRuntimeHost,
 ): Promise<PrivateLocalShiitakeWorkerBatch> {
-  const validated = validateLocalWorkerInputs(inputs);
+  const configRoot =
+    inputs[0]?.owner.configRoot ?? capturePrivateLocalConfigRoot();
+  const validated = validateLocalWorkerInputs(inputs).map((input) => ({
+    ...input,
+    owner: { ...input.owner, configRoot: input.owner.configRoot ?? configRoot },
+  }));
   const owners: PrivateLocalWorkerOwner[] = [];
   let server: PrivateLocalShiitakeServer | undefined;
   try {
@@ -252,7 +279,11 @@ export async function openPrivateLocalShiitakeWorkerBatch(
     const workers: PrivateLocalShiitakeWorkerRoute[] = [];
     for (const input of validated) {
       const owner = await openHost(input.owner);
-      owners.push({ name: input.name, owner });
+      owners.push({
+        name: input.name,
+        owner,
+        configRoot: input.owner.configRoot,
+      });
       const routes = createSessionHttpRoutes(
         (sessionId) => owner.getSession(sessionId, undefined, "person"),
         owner.listSessions,
@@ -280,7 +311,12 @@ export async function openPrivateLocalShiitakeWorkerBatch(
       close: () => {
         closing ??= (async () => {
           const failures: Error[] = [];
-          await closePrivateLocalWorkerBatch(failures, mountedServer, owners);
+          await closePrivateLocalWorkerBatch(
+            failures,
+            mountedServer,
+            owners,
+            configRoot,
+          );
           if (failures.length > 0)
             throw aggregatePrivateShiitakeFailures(
               failures,
@@ -297,7 +333,7 @@ export async function openPrivateLocalShiitakeWorkerBatch(
         "Private Shiitake worker batch initialization failed",
       ),
     ];
-    await closePrivateLocalWorkerBatch(failures, server, owners);
+    await closePrivateLocalWorkerBatch(failures, server, owners, configRoot);
     throw aggregatePrivateShiitakeFailures(
       failures,
       "Private Shiitake worker batch initialization failed",

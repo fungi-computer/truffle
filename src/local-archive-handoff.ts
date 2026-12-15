@@ -7,7 +7,6 @@ import {
   zookeeperCompactionGrant,
 } from "@fungi.computer/zookeeper";
 
-import { logEvent } from "./log-event.js";
 import { localArchiveWriter } from "./local-session-archives.js";
 
 /** What the Local roster gains for the compaction archive. */
@@ -24,7 +23,7 @@ export type LocalArchiveHandoff = Readonly<{
 export function localArchiveHandoff(
   storeDirectory: string,
   installedGrants: readonly ExtensionGrantV0[],
-  report: (operation: string, cause: unknown) => void = logEvent,
+  report: (operation: string, cause: unknown) => void,
 ): LocalArchiveHandoff {
   const holder = installedGrants.find(({ capabilities }) =>
     capabilities.includes("compaction_handoff"),
