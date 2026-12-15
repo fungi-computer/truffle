@@ -1,5 +1,13 @@
 # @fungi.computer/truffle
 
+## 0.24.36
+
+### Patch Changes
+
+- Changes since 0.24.35:
+
+  - fix(tui): recover sign-in failures and continue into chat
+
 ## 0.24.35
 
 ### Patch Changes

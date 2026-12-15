@@ -45,7 +45,10 @@ import {
 } from "./private-local-config-root.js";
 import { parseFungiMcpEndpoint } from "./private-fungi-mcp-endpoint.js";
 import { createLocalFailureLogger } from "./log-event.js";
-import { FungiDeviceCodeExpired } from "./private-fungi-auth-error.js";
+import {
+  FungiDeviceCodeExpired,
+  FungiDeviceSignInRefused,
+} from "./private-fungi-auth-error.js";
 import {
   machineEnrollmentAuthoritySchema,
   machineEnrollmentRecordKind,
@@ -1457,10 +1460,10 @@ export async function signInFungiAccountWithDeviceCode(
   );
   if (!started.ok) {
     const failure = await oauthErrorOf(started, options.configRoot);
-    throw new Error(
-      started.status === 429
-        ? "Too many device sign-ins from this network. Wait an hour and try again."
-        : `Fungi couldn't start device sign-in: ${failure.error_description ?? failure.error}`,
+    throw new FungiDeviceSignInRefused(
+      started.status,
+      OAuthError.fromResponse(failure),
+      "start",
     );
   }
   const code = deviceCodeResponse.parse(await started.json());
@@ -1509,10 +1512,10 @@ export async function signInFungiAccountWithDeviceCode(
       continue;
     }
     if (failure.error === "expired_token") throw new FungiDeviceCodeExpired();
-    throw new Error(
-      failure.error === "access_denied"
-        ? "Device sign-in was denied in the browser."
-        : `Fungi refused device sign-in: ${failure.error_description ?? failure.error}`,
+    throw new FungiDeviceSignInRefused(
+      response.status,
+      OAuthError.fromResponse(failure),
+      "approval",
     );
   }
   await retryPendingLogout(endpoint, options);

@@ -1,3 +1,4 @@
+import { FungiDeviceSignInRefused } from "../src/private-fungi-auth-error.js";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -381,4 +382,55 @@ it("the TUI Fungi adapter defaults to device sign-in over SSH without a display"
   expect(
     fake.requests.some((request) => request.path === "/api/auth/device/code"),
   ).toBe(true);
+});
+
+it("device endpoint refusals keep their status and OAuth cause behind plain wording", async () => {
+  for (const [status, body, code, message] of [
+    [
+      405,
+      "Method not allowed",
+      "unexpected_response",
+      "The Hub does not allow device sign-in",
+    ],
+    [
+      429,
+      "Too many requests",
+      "unexpected_response",
+      "Too many device sign-ins",
+    ],
+    [
+      403,
+      JSON.stringify({
+        error: "access_denied",
+        error_description: "Approval refused",
+      }),
+      "access_denied",
+      "Approval refused",
+    ],
+  ] as const) {
+    const failure = await signInFungiAccountWithDeviceCode(hub, {
+      credentialPath,
+      fetch: (_input, init) =>
+        Promise.resolve(
+          init?.method === "HEAD"
+            ? new Response(null)
+            : new Response(body, { status }),
+        ),
+      showDeviceCode: () => {
+        throw new Error("A refusal cannot issue a device code");
+      },
+    }).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(FungiDeviceSignInRefused);
+    expect(failure instanceof FungiDeviceSignInRefused && failure.code).toBe(
+      "fungi_device_sign_in_refused",
+    );
+    expect(failure).toMatchObject({
+      status,
+      cause: { code },
+    });
+    expect(failure).toHaveProperty("message", expect.stringContaining(message));
+    expect(
+      await createPrivateCredentialStore(credentialPath).read("fungi"),
+    ).toBeUndefined();
+  }
 });

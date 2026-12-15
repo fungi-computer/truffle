@@ -1,3 +1,5 @@
+import type { OAuthError } from "@modelcontextprotocol/client";
+
 /** Shared refusal for Fungi login refresh, model calls and MCP connections. */
 export class FungiSignInRequiredError extends Error {
   override readonly name = "FungiSignInRequiredError";
@@ -12,6 +14,30 @@ export class FungiDeviceCodeExpired extends Error {
   constructor() {
     super(
       "The code expired before it was approved. Run fungi login --device again.",
+    );
+  }
+}
+
+/** A device endpoint refusal preserves the parsed OAuth cause and HTTP status. */
+export class FungiDeviceSignInRefused extends Error {
+  override readonly name = "FungiDeviceSignInRefused";
+  readonly code = "fungi_device_sign_in_refused";
+  constructor(
+    readonly status: number,
+    cause: OAuthError,
+    stage: "start" | "approval",
+  ) {
+    super(
+      status === 405
+        ? "The Hub does not allow device sign-in at this address (HTTP 405)."
+        : stage === "start" && status === 429
+          ? "Too many device sign-ins from this network. Wait an hour and try again."
+          : stage === "approval" && cause.code === "access_denied"
+            ? "Device sign-in was denied in the browser."
+            : stage === "start"
+              ? `Fungi couldn't start device sign-in: ${cause.message}`
+              : `Fungi refused device sign-in: ${cause.message}`,
+      { cause },
     );
   }
 }
