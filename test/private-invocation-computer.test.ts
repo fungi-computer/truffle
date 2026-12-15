@@ -10,7 +10,11 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { execFile as execFileCallback } from "node:child_process";
+import {
+  ChildProcess as NodeChildProcess,
+  execFile as execFileCallback,
+} from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -467,6 +471,11 @@ async function waitFor(path: string, milliseconds = 2_000) {
 // is absent, no delayed marker writer remains: completion needs no extra sleep.
 async function groupAbsent(parentPath: string) {
   const groupId = Number((await readFile(parentPath, "utf8")).trim());
+  return processGroupAbsent(groupId);
+}
+
+function processGroupAbsent(groupId: number) {
+  z.number().int().gt(1).parse(groupId);
   try {
     process.kill(-groupId, 0);
     return false;
@@ -475,6 +484,41 @@ async function groupAbsent(parentPath: string) {
       return true;
     }
     throw error;
+  }
+}
+
+async function timeoutFixture(interruptPidPublication = false) {
+  const root = await temporaryDirectory("computer-timeout");
+  const marker = join(root, "marker");
+  const parent = join(root, "parent");
+  const computer = await createPrivateInvocationComputer(root);
+  if (interruptPidPublication) await writeFile(parent, "");
+  const beforePid = interruptPidPublication
+    ? `: > ${shellLiteral(parent)}; kill -STOP $$; `
+    : "";
+  // Node publishes the handle before assigning its PID. Read it after exec
+  // settles: a deadline may interrupt the shell before it writes the PID file.
+  const spawned = channel("child_process");
+  const messageSchema = z.object({ process: z.instanceof(NodeChildProcess) });
+  const messages: ReturnType<typeof messageSchema.safeParse>[] = [];
+  const observe = (message: unknown) =>
+    messages.push(messageSchema.safeParse(message));
+  spawned.subscribe(observe);
+  try {
+    const result = await call(computer, {
+      command: `${beforePid}printf %s "$$" > ${shellLiteral(parent)}; (sleep 5; : > ${shellLiteral(marker)}) & while :; do sleep 1; done`,
+      timeoutMs: 20,
+    });
+    const [acquired] = z.tuple([messageSchema]).parse(
+      messages.map((message) => {
+        if (!message.success) throw message.error;
+        return message.data;
+      }),
+    );
+    const groupId = z.number().int().gt(1).parse(acquired.process.pid);
+    return { result, groupId, marker, parent };
+  } finally {
+    spawned.unsubscribe(observe);
   }
 }
 
@@ -932,21 +976,22 @@ describe("private invocation Computer", () => {
   });
 
   it("settles command timeout only after ordinary-child cleanup", async () => {
-    const root = await temporaryDirectory("computer-timeout");
-    const marker = join(root, "marker");
-    const parent = join(root, "parent");
-    const computer = await createPrivateInvocationComputer(root);
-    const result = await call(computer, {
-      command: `printf %s "$$" > ${shellLiteral(parent)}; (sleep 5; : > ${shellLiteral(marker)}) & while :; do sleep 1; done`,
-      timeoutMs: 20,
-    });
+    const { result, groupId, marker } = await timeoutFixture();
 
     expect(result).toMatchObject({
       status: "deadline_exceeded",
       exitCode: -1,
     });
     expect(result.message).toContain("timeoutMs");
-    expect(await groupAbsent(parent)).toBe(true);
+    expect(processGroupAbsent(groupId)).toBe(true);
+    expect(await exists(marker)).toBe(false);
+  }, 10_000);
+
+  it("observes the acquired group when a deadline interrupts PID publication", async () => {
+    const { result, groupId, marker, parent } = await timeoutFixture(true);
+    expect(result).toMatchObject({ status: "deadline_exceeded", exitCode: -1 });
+    expect(await readFile(parent, "utf8")).toBe("");
+    expect(processGroupAbsent(groupId)).toBe(true);
     expect(await exists(marker)).toBe(false);
   }, 10_000);
 
