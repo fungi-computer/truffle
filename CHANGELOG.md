@@ -1,5 +1,12 @@
 # @fungi.computer/truffle
 
+## 0.24.32
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/lantern@0.4.7
+
 ## 0.24.31
 
 ### Patch Changes
