@@ -180,6 +180,36 @@ const serviceFailureSchema = z.object({
   error: z.string(),
 });
 
+/** An ordinary read-only discovery cannot wake a missing or unresponsive owner. */
+export class LocalServiceUnavailable extends Error {
+  override readonly name = "LocalServiceUnavailable";
+  readonly code = "local_service_unavailable";
+  constructor() {
+    super(
+      "The local service did not answer discovery. Saved conversations are unchanged.",
+    );
+  }
+}
+
+/** A restart refusal keeps the startup failure available to the diagnostic boundary. */
+export class LocalServiceRestartFailed extends Error {
+  override readonly name = "LocalServiceRestartFailed";
+  readonly code = "local_service_restart_failed";
+  constructor(cause: unknown) {
+    const detail =
+      cause instanceof Error && "code" in cause && cause.code === "ENOENT"
+        ? "the service executable is missing. Reinstall Fungi, then restart the service."
+        : cause instanceof Error &&
+            "code" in cause &&
+            (cause.code === "EACCES" || cause.code === "EPERM")
+          ? "the operating system refused permission to start the service."
+          : cause instanceof Error
+            ? cause.message
+            : "internal error, ref local_service_restart_failed";
+    super(`The service could not restart: ${detail}`, { cause });
+  }
+}
+
 /** The service answered a selection with a failure status and no readable failure body. */
 export class LocalServiceUnreadableResponse extends Error {
   override readonly name = "LocalServiceUnreadableResponse";
@@ -724,17 +754,23 @@ export function createPrivateLocalServiceManager(
           rebindRequest.signal === undefined
             ? deadline
             : AbortSignal.any([rebindRequest.signal, deadline]);
-        // Read service.json again, and never start a service: whoever
-        // stopped it decides when it returns.
-        const ready = await status();
-        if (ready === undefined)
-          return {
-            kind: "unavailable",
-            // The discovery owner's process-lifetime lease distinguishes an
-            // overloaded listener from a stopped service without guessing
-            // from the failed HTTP probe or an error message.
-            alive: await serviceOwnerIsLive(selectedDirectory),
-          };
+        let ready = await status();
+        if (ready === undefined) {
+          // Only the lifetime lease distinguishes busy from gone. A restart is
+          // a person's explicit choice; do not fight fungi stop or crash-loop.
+          const alive = await serviceOwnerIsLive(selectedDirectory);
+          if (alive || rebindRequest.restart !== true)
+            return { kind: "unavailable", alive };
+          try {
+            // The existing startup lock arbitrates other windows and a racing
+            // fungi stop. It reuses any owner that appeared since the probe.
+            ready = await start({ signal });
+          } catch (cause) {
+            if (signal.aborted || cause instanceof LocalServiceUpdated)
+              throw cause;
+            throw new LocalServiceRestartFailed(cause);
+          }
+        }
         accept(ready);
         const again = await postSelection(
           "select",
@@ -794,7 +830,11 @@ export function createPrivateLocalServiceManager(
     connect,
     async discover(invocationRoot, request = {}) {
       request.signal?.throwIfAborted();
-      const service = await start(request);
+      const service =
+        request.startIfMissing === false
+          ? await status()
+          : await start(request);
+      if (service === undefined) throw new LocalServiceUnavailable();
       const init: RequestInit = {
         method: "POST",
         headers: { "Content-Type": "application/json" },

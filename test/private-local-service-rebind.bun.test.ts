@@ -3,10 +3,16 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
-import { serve } from "bun";
+import { serve, sleep } from "bun";
 
-import { createPrivateLocalServiceManager } from "../src/private-local-service.js";
-import { readServiceRegistration } from "../src/private-local-service-discovery.js";
+import {
+  createPrivateLocalServiceManager,
+  LocalServiceRestartFailed,
+} from "../src/private-local-service.js";
+import {
+  readServiceRegistration,
+  serviceOwnerIsLive,
+} from "../src/private-local-service-discovery.js";
 
 // A real Local service in a throwaway directory, stopped and started again:
 // the second one has a new id and port, as it does after `fungi stop`.
@@ -15,16 +21,16 @@ async function withProject(
     project: string,
     manager: ReturnType<typeof createPrivateLocalServiceManager>,
     directory: string,
+    options: { directory: string; executable?: string },
   ) => Promise<void>,
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "fungi-rebind-")));
   const project = join(root, "project");
   await mkdir(project);
-  const manager = createPrivateLocalServiceManager({
-    directory: join(root, "service"),
-  });
+  const options = { directory: join(root, "service") };
+  const manager = createPrivateLocalServiceManager(options);
   try {
-    await run(project, manager, join(root, "service"));
+    await run(project, manager, join(root, "service"), options);
   } finally {
     try {
       await manager.stop();
@@ -153,7 +159,7 @@ describe("a Local service connection across a service restart", () => {
     });
   }, 40_000);
 
-  it("reports unavailable without starting a service while none runs", async () => {
+  it("keeps an intentional stop until the connection requests a restart", async () => {
     await withProject(async (project, manager) => {
       const connection = await manager.connect({ invocationRoot: project });
       await manager.stop();
@@ -163,7 +169,106 @@ describe("a Local service connection across a service restart", () => {
         alive: false,
       });
       expect(await manager.status()).toBeUndefined();
+      const session = connection.session;
+      await assert.rejects(
+        connection.rebind({
+          restart: true,
+          signal: AbortSignal.abort(
+            new DOMException("Cancelled", "AbortError"),
+          ),
+        }),
+        { name: "AbortError" },
+      );
+      expect(await manager.status()).toBeUndefined();
+      expect((await connection.rebind({ restart: true })).kind).toBe("rebound");
+      expect(connection.session).toBe(session);
+      await session.read();
       await connection.close();
+    });
+  }, 40_000);
+  it("recovers two connections after a real SIGKILL with one replacement owner", async () => {
+    await withProject(async (project, manager, directory) => {
+      const first = await manager.connect({ invocationRoot: project });
+      const second = await manager.connect({
+        invocationRoot: project,
+        databasePath: first.databasePath,
+        sessionId: first.sessionId,
+      });
+      try {
+        const before = await first.session.read();
+        const killed = first.service;
+        process.kill(killed.pid, "SIGKILL");
+        for (
+          let attempt = 0;
+          attempt < 200 && (await serviceOwnerIsLive(directory));
+          attempt++
+        )
+          await sleep(25);
+        expect(await serviceOwnerIsLive(directory)).toBe(false);
+        const outcomes = await Promise.all([
+          first.rebind({ restart: true }),
+          second.rebind({ restart: true }),
+        ]);
+        expect(outcomes.map((outcome) => outcome.kind)).toEqual([
+          "rebound",
+          "rebound",
+        ]);
+        expect(first.service.serviceId).not.toBe(killed.serviceId);
+        expect(second.service.serviceId).toBe(first.service.serviceId);
+        expect(await first.session.read()).toMatchObject({
+          messages: before.messages,
+          terminals: before.terminals,
+        });
+        expect(await second.session.read()).toMatchObject({
+          messages: before.messages,
+          terminals: before.terminals,
+        });
+      } finally {
+        await first.close();
+        await second.close();
+      }
+    });
+  }, 40_000);
+  it("preserves the real spawn failure as the typed restart error cause", async () => {
+    await withProject(async (project, manager, _directory, options) => {
+      const connection = await manager.connect({ invocationRoot: project });
+      try {
+        await manager.stop();
+        options.executable = join(project, "missing-service-executable");
+        await assert.rejects(
+          connection.rebind({ restart: true }),
+          (cause: unknown) => {
+            expect(cause).toBeInstanceOf(LocalServiceRestartFailed);
+            if (!(cause instanceof LocalServiceRestartFailed)) return false;
+            expect(cause.code).toBe("local_service_restart_failed");
+            expect(cause.cause).toBeInstanceOf(Error);
+            expect(cause.cause).toMatchObject({ code: "ENOENT" });
+            expect(cause.message).toContain("service executable is missing");
+            return true;
+          },
+        );
+        expect(await manager.status()).toBeUndefined();
+      } finally {
+        await connection.close();
+      }
+    });
+  }, 40_000);
+  it("read-only history discovery never restarts a stopped service", async () => {
+    await withProject(async (project, manager) => {
+      const connection = await manager.connect({ invocationRoot: project });
+      try {
+        await manager.stop();
+        await assert.rejects(
+          manager.discover(project, { startIfMissing: false }),
+          {
+            name: "LocalServiceUnavailable",
+            code: "local_service_unavailable",
+          },
+        );
+        expect(await manager.status()).toBeUndefined();
+      } finally {
+        await connection.close();
+      }
     });
   }, 40_000);
 });

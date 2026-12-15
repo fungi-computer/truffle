@@ -67,7 +67,11 @@ export type PrivateLocalServiceRequestOptions = Readonly<{
 
 /** Discovery lists the Agents in use; `archived` lists only the archived ones. */
 export type PrivateLocalDiscoveryOptions = PrivateLocalServiceRequestOptions &
-  Readonly<{ archived?: boolean | undefined }>;
+  Readonly<{
+    archived?: boolean | undefined;
+    /** False observes only a running service; it never wakes one for discovery. */
+    startIfMissing?: boolean | undefined;
+  }>;
 
 /** One human request to archive or restore an Agent of this folder. */
 export type PrivateLocalArchiveRequest = Readonly<{
@@ -103,10 +107,13 @@ export type PrivateLocalServiceConnection = Readonly<{
    * Point this connection at the service now named by service.json, which may
    * have a new port and id after a restart, and select the same Session
    * there. The Session handle stays valid; observations on the old service
-   * must be reopened. Never starts a service.
+   * must be reopened. An explicit restart request starts a missing service through
+   * the ordinary startup owner; a living but busy owner is left alone.
    */
   rebind: (
-    options?: PrivateLocalServiceRequestOptions,
+    options?: PrivateLocalServiceRequestOptions & {
+      restart?: boolean | undefined;
+    },
   ) => Promise<PrivateLocalServiceRebind>;
   /**
    * Close observations and release this client's UI attachment. Other work and

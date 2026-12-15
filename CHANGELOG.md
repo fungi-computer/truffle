@@ -1,5 +1,14 @@
 # @fungi.computer/truffle
 
+## 0.24.35
+
+### Patch Changes
+
+- Changes since 0.24.34:
+
+  - fix(tui): own recovery focus and keep exit discovery read-only
+  - fix(tui): recover stopped services and resume the exited conversation
+
 ## 0.24.34
 
 ### Patch Changes
