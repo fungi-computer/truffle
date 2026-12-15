@@ -1187,7 +1187,7 @@ export function createLocalServiceOwners(
       const summaries = await readPrivateLocalSessionSummaries(
         owner.databasePath,
       );
-      sessionId = summaries[0]?.sessionId;
+      sessionId = summaries.find((summary) => summary.hasContent)?.sessionId;
       if (sessionId === undefined) {
         let empty = emptySessions.get(owner.databasePath);
         if (empty === undefined) {

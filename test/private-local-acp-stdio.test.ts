@@ -71,6 +71,7 @@ it("advertises terminal login and lists project Sessions through Local discovery
               databasePath: "/workspace/agent.sqlite",
               sessionId: "saved",
               title: "Saved conversation",
+              hasContent: true,
               createdAt: 0,
               updatedAt: 1,
               resume: unused,

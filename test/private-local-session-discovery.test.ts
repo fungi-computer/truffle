@@ -63,19 +63,22 @@ function createDatabase(
   title: string,
   updatedAt: number,
   sessionId = "main",
+  hasPrompt = true,
 ) {
   const database = new DatabaseSync(path);
   initFreshStore(database, "fixture", title);
   const owner = createPrivateSqliteOwner(database);
   prepareSessionStore(owner);
-  const entry: Extract<StoredSessionEntry, { kind: "command" }> = {
-    kind: "command",
-    workId: sessionIds.work.generate(),
-    requestId: `request-${title}`,
-    receiptId: sessionIds.receipt.generate(),
-    message: { role: "user", content: title, timestamp: updatedAt },
-    contract,
-  };
+  const entry: StoredSessionEntry = hasPrompt
+    ? {
+        kind: "command",
+        workId: sessionIds.work.generate(),
+        requestId: `request-${title}`,
+        receiptId: sessionIds.receipt.generate(),
+        message: { role: "user", content: title, timestamp: updatedAt },
+        contract,
+      }
+    : { kind: "model_preference", workId: null, preference: null };
   appendSessionEntry(owner, {
     sessionId,
     id: sessionIds.fact.generate(),
@@ -394,6 +397,15 @@ describe("Local startup selection", () => {
     const databasePath = join(directory, "agent.sqlite");
     createDatabase(databasePath, "older main", 10, "main");
     createDatabase(databasePath, "newer conversation", 30, "recent");
+    createDatabase(databasePath, "untouched", 40, "untouched", false);
+    const listed = sessionDiscoverySchema.parse(
+      JSON.parse(
+        JSON.stringify(await readPrivateLocalSessionDiscovery(folder)),
+      ),
+    );
+    expect(
+      listed.sessions.find((session) => session.sessionId === "untouched"),
+    ).toMatchObject({ title: "", hasContent: false });
     const before = await readFile(databasePath);
     const opens: (string | undefined)[] = [];
     const owners = createLocalServiceOwners((options) => {

@@ -350,6 +350,7 @@ export async function readPrivateLocalSessionSummaries(
           summaries.push({
             sessionId: row.sessionId,
             title: row.title,
+            hasContent: row.hasContent,
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
             databasePath: path,
@@ -412,13 +413,14 @@ export async function readPrivateLocalSessionDiscovery(
           ? await readPrivateLocalSessionSummaries(path)
           : [];
       discovered.push(...summaries);
+      const conversations = summaries.filter((summary) => summary.hasContent);
       agents.push({
         agentId,
         name: profile?.name,
         unreadable,
         databasePath: path,
-        sessionCount: summaries.length,
-        updatedAt: summaries[0]?.updatedAt,
+        sessionCount: conversations.length,
+        updatedAt: conversations[0]?.updatedAt,
       });
     } catch (cause) {
       problems.push({ kind: problemKind(cause) });

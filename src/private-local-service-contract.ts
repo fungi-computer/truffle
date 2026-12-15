@@ -124,6 +124,8 @@ export type PrivateLocalSessionChoice = Readonly<{
   databasePath: string;
   sessionId: string;
   title: string;
+  /** Saved user work, including chosen titles; client drafts stay client-owned. */
+  hasContent: boolean;
   createdAt: number;
   updatedAt: number;
   /** Reopen this saved store through the persistent service connection. */

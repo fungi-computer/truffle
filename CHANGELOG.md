@@ -1,5 +1,18 @@
 # @fungi.computer/truffle
 
+## 0.24.33
+
+### Patch Changes
+
+- Changes since 0.24.32:
+
+  - fix(spore): preserve saved work and newer builds
+
+- Updated dependencies
+  - @fungi.computer/shiitake@0.25.39
+  - @fungi.computer/shiitake-extensions@0.17.39
+  - @fungi.computer/zookeeper@0.1.39
+
 ## 0.24.32
 
 ### Patch Changes

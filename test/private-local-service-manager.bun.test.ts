@@ -490,6 +490,7 @@ describe("private Local service manager", () => {
                 databasePath: join(root, "agent.sqlite"),
                 sessionId: "conversation",
                 title: "Saved work",
+                hasContent: true,
                 createdAt: 1,
                 updatedAt: 2,
               },
