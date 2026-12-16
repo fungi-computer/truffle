@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+  gitRuleCoverage,
   localExecRules,
   manageLocalExecRules,
   rulePrefix,
@@ -233,7 +234,7 @@ it("explains why shell and unrecognized Git options cannot offer Always allow", 
   );
   expect(push.alwaysAllowCoverage).toContain("--force-with-lease");
   expect(push.alwaysAllowCoverage).toContain("--delete");
-  expect(push.alwaysAllowCoverage).toContain("Workspace Agents");
+  expect(push.alwaysAllowCoverage).toContain("Agents in this project");
   expect(push.alwaysAllowCoverage).not.toContain("-am");
 });
 
@@ -410,4 +411,13 @@ it("two writers cannot silently overwrite each other", async () => {
     rules.add(["pnpm", "test"]);
   }).toThrow();
   expect(rules.list()).toEqual([["pnpm", "install"]]);
+});
+
+it("explains standing Git permission without execution jargon", () => {
+  const coverage = gitRuleCoverage("add");
+  expect(
+    coverage.startsWith("Agents in this project can run git add directly."),
+  ).toBe(true);
+  expect(coverage).not.toMatch(/argv|Workspace Agents|operands/u);
+  expect(coverage).toContain("other Git options still need approval");
 });

@@ -82,6 +82,8 @@ export type LocalAuthCliOptions = {
   output?: NodeJS.WritableStream;
   signals?: SignalProcess;
   interaction?: AuthInteraction;
+  /** Render instructions for an admitted TUI pane rather than a CLI invocation. */
+  inPane?: boolean;
   /**
    * The saved credentials, to report subscription sign-ins no slot serves.
    * Defaults to the store of the collection Local opens itself, and to none
@@ -505,7 +507,9 @@ const credentialLabel = { oauth: "subscription", api_key: "API key" } as const;
 function statusLines(
   statuses: readonly LocalAuthStatus[],
   explicit: boolean,
+  inPane: boolean,
 ): readonly string[] {
+  const login = inPane ? "/login" : "fungi login";
   const label = (status: LocalAuthStatus) =>
     status.providerName === status.providerId
       ? status.providerName
@@ -533,14 +537,11 @@ function statusLines(
     ];
   const others = statuses.length - signedIn.length - inactive.length;
   return signedIn.length === 0
-    ? [
-        ...inactive,
-        `Model providers: none signed in (${String(others)} available). Run fungi login.`,
-      ]
+    ? [...inactive, `No model connected. Use ${login}.`]
     : [
         ...signedIn,
         ...inactive,
-        `${String(others)} other providers not signed in. Run fungi login to add one.`,
+        `${String(others)} other providers available. Use ${login} to add one.`,
       ];
 }
 
@@ -551,6 +552,7 @@ async function status(
   output: NodeJS.WritableStream,
   saved: () => Promise<readonly SavedCredential[]>,
   interaction?: AuthInteraction,
+  inPane = false,
 ): Promise<LocalAuthResult> {
   const providers = models.getProviders();
   const inactive = inactiveSubscriptions(await saved(), providers);
@@ -558,8 +560,8 @@ async function status(
     providerId === undefined
       ? providers
       : providers.filter((provider) => provider.id === providerId);
-  if (selected.length === 0)
-    throw new Error(`Unknown provider: ${providerId ?? "(all providers)"}`);
+  if (providerId !== undefined && selected.length === 0)
+    throw new Error(`Unknown provider: ${providerId}`);
   const statuses: LocalAuthStatus[] = [];
   for (const provider of selected) {
     const checked = await models.checkAuth(provider.id, { signal });
@@ -589,7 +591,7 @@ async function status(
     for (const entry of inactive)
       if (!providers.some((provider) => provider.id === entry.providerId))
         statuses.push({ ...entry, state: "inactive" });
-  for (const line of statusLines(statuses, providerId !== undefined))
+  for (const line of statusLines(statuses, providerId !== undefined, inPane))
     writeMessage(output, interaction, line);
   return {
     kind: "status",
@@ -620,9 +622,18 @@ async function runCommand(
   host: LoginHost,
   saved: () => Promise<readonly SavedCredential[]>,
   interaction?: AuthInteraction,
+  inPane = false,
 ): Promise<LocalAuthResult> {
   if (command.type === "status")
-    return status(models, command.provider, signal, output, saved, interaction);
+    return status(
+      models,
+      command.provider,
+      signal,
+      output,
+      saved,
+      interaction,
+      inPane,
+    );
   if (command.type === "login") {
     await login(models, command, signal, input, output, host, interaction);
     return { kind: "completed" };
@@ -746,7 +757,17 @@ export async function runLocalAuthCli(
       { getDeviceId },
       saved,
       options.interaction,
+      options.inPane,
     );
+  } catch (cause) {
+    if (command.type === "login" && controller.signal.aborted)
+      throw Object.assign(
+        new Error("Sign-in cancelled. Run fungi login to try again.", {
+          cause,
+        }),
+        { name: "AbortError" },
+      );
+    throw cause;
   } finally {
     signals.removeListener("SIGINT", abort);
     signals.removeListener("SIGTERM", abort);

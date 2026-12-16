@@ -525,7 +525,7 @@ describe("Local auth CLI", () => {
     });
     // Signed-in providers are listed; the rest collapse into one summary.
     expect(harness.text()).toContain("ready: signed in (subscription)");
-    expect(harness.text()).toContain("1 other providers not signed in");
+    expect(harness.text()).toContain("1 other providers available");
     expect(harness.text()).not.toContain("missing");
     expect(harness.text()).not.toContain("OAuth");
   });
@@ -667,6 +667,7 @@ describe("Local auth CLI", () => {
   });
 
   it("honors cancellation and removes signal listeners", async () => {
+    const cancelled = new Error("cancelled");
     const listeners = new Map<string, () => void>();
     const signals = {
       once: (name: NodeJS.Signals, listener: () => void) =>
@@ -679,13 +680,13 @@ describe("Local auth CLI", () => {
           new Promise<string>((_resolve, reject) => {
             const signal = prompt.signal;
             if (signal?.aborted) {
-              reject(new Error("cancelled"));
+              reject(cancelled);
               return;
             }
             signal?.addEventListener(
               "abort",
               () => {
-                reject(new Error("cancelled"));
+                reject(cancelled);
               },
               { once: true },
             );
@@ -712,8 +713,15 @@ describe("Local auth CLI", () => {
       ...options(models, interaction),
       signals,
     });
-    listeners.get("SIGINT")?.();
-    await expect(completion).rejects.toBeDefined();
+    listeners.get("SIGTERM")?.();
+    await expect(completion).rejects.toMatchObject({
+      name: "AbortError",
+      message: "Sign-in cancelled. Run fungi login to try again.",
+      cause: cancelled,
+    });
+    await expect(completion).rejects.toSatisfy(
+      (cause: unknown) => cause instanceof Error && cause.cause === cancelled,
+    );
     expect(listeners.size).toBe(0);
   });
 });
@@ -835,4 +843,21 @@ it("cancels the saved-key verification when its view closes", async () => {
   controller.abort();
   await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("status in a TUI pane names /login instead of a shell command", async () => {
+  const harness = outputHarness();
+  await runLocalAuthCli(["status"], {
+    output: harness.output,
+    inPane: true,
+    models: {
+      getProviders: () => [],
+      getAuth: noAuth,
+      checkAuth: noAuth,
+      login: vi.fn(),
+      logout: vi.fn(),
+    },
+  });
+  expect(harness.text()).toContain("No model connected. Use /login.");
+  expect(harness.text()).not.toContain("fungi login");
 });

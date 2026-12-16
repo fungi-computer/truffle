@@ -1,5 +1,13 @@
 # @fungi.computer/truffle
 
+## 0.24.39
+
+### Patch Changes
+
+- Changes since 0.24.38:
+
+  - fix(tui): keep chat focus and clarify pane and approval copy
+
 ## 0.24.38
 
 ### Patch Changes

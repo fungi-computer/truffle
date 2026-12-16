@@ -341,9 +341,9 @@ export function gitRuleCoverage(subcommand: string): string {
     subcommand === "fetch" ||
     subcommand === "pull" ||
     subcommand === "remote"
-      ? " Remote operands must be configured names or permitted explicit URLs."
+      ? " Remote destinations must use a saved name or a supported Git URL."
       : "";
-  return `Direct argv git ${subcommand} for Workspace Agents in this protected project repository. Only these options are reusable: ${flags || "none"}${values ? `; ${values}` : ""}; -- and permitted operands.${remote} Shell commands and unlisted Git options still ask.`;
+  return `Agents in this project can run git ${subcommand} directly. Allowed options: ${flags || "none"}${values ? `; ${values}` : ""}; -- and file names or destinations.${remote} Commands run through a shell and other Git options still need approval.`;
 }
 
 function safeRemote(
