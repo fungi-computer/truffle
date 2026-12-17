@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +12,12 @@ afterEach(async () => {
     areas.splice(0).map((area) => rm(area, { recursive: true, force: true })),
   );
 });
+
+/** Set a store's mtime into the past so it counts as settled, not just written. */
+async function ageStore(path: string, agoMs: number) {
+  const when = new Date(Date.now() - agoMs);
+  await utimes(path, when, when);
+}
 
 async function store() {
   const area = await mkdtemp(join(tmpdir(), "fungi-profile-cache-"));
@@ -37,21 +43,23 @@ async function store() {
   return { path, database };
 }
 
-it("answers an unchanged store from memory and rereads it after a write", async () => {
+it("answers an unchanged, settled store from memory and rereads it after a write", async () => {
   const { path, database } = await store();
   try {
+    await ageStore(path, 60 * 60_000);
     const first = readPrivateLocalAgentProfile(path);
     expect(first).toMatchObject({
       name: "first",
       createdBy: "maker",
       archived: false,
     });
-    // Same file version: the listing reuses the profile without reopening.
+    // Same file version, long settled: the listing reuses the profile.
     expect(readPrivateLocalAgentProfile(path)).toBe(first);
 
     database.exec(
       "UPDATE private_local_identity SET name = 'second', archived = 1",
     );
+    await ageStore(path, 30 * 60_000);
     const second = readPrivateLocalAgentProfile(path);
     expect(second).not.toBe(first);
     expect(second).toMatchObject({ name: "second", archived: true });

@@ -1,5 +1,22 @@
 # @fungi.computer/truffle
 
+## 0.24.48
+
+### Patch Changes
+
+- Changes since 0.24.47:
+
+  - fix(local): reread an Agent profile written in the last moments
+
+- Updated dependencies
+  - @fungi.computer/agar@0.45.1
+  - @fungi.computer/nacre@0.16.30
+  - @fungi.computer/session-wire@0.0.47
+  - @fungi.computer/shiitake@0.25.51
+  - @fungi.computer/graft@0.3.46
+  - @fungi.computer/shiitake-extensions@0.17.51
+  - @fungi.computer/zookeeper@0.1.51
+
 ## 0.24.47
 
 ### Patch Changes
