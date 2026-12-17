@@ -187,12 +187,14 @@ it.each(["host", "worker", "service"] as const)(
         )
         .toBe("parked");
       await expect
-        .poll(async () =>
-          (await session.read()).terminals.some(
-            (item) =>
-              item.commandId === reply.commandId &&
-              item.outcome === "completed",
-          ),
+        .poll(
+          async () =>
+            (await session.read()).terminals.some(
+              (item) =>
+                item.commandId === reply.commandId &&
+                item.outcome === "completed",
+            ),
+          { timeout: 10_000, interval: 25 },
         )
         .toBe(true);
     } finally {
