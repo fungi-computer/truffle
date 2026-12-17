@@ -55,7 +55,7 @@ describe("linearAuthInteraction auth_url notice", () => {
     expect(text).toContain("Sign in to OpenAI");
     expect(text).toContain("Waiting for the browser…");
     expect(text).toContain("Open sign-in page");
-    expect(text).toContain(
+    expect(stripVTControlCharacters(text).replace(/\n│ {2}/gu, " ")).toContain(
       "Complete sign-in in your browser. If the callback does not complete, paste the final redirect URL here.",
     );
   });
@@ -123,4 +123,59 @@ it("without a TTY, manual fallback waits for callback cancellation rather than a
   await expect(answer).rejects.toThrow(
     "callback finished or login was cancelled",
   );
+});
+
+it("FTUX cancelled browser handoff marks the wait Cancelled before returning", async () => {
+  const input = new PassThrough(),
+    output = new PassThrough();
+  let shown = "";
+  output.on("data", (chunk: Buffer) => {
+    shown += chunk.toString();
+  });
+  const cli = new Cli({ brand: "fungi", input, output, interactive: true });
+  const interaction = linearAuthInteraction(true, cli);
+  interaction.notify({
+    type: "auth_url",
+    url: "https://example.test/authorize",
+  });
+  const answer = interaction.prompt({
+    type: "manual_code",
+    message: "Paste final redirect URL",
+  });
+  input.write("\u001b");
+  await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+  expect(stripVTControlCharacters(shown)).toContain(
+    "Cancelled. Browser sign-in stopped.",
+  );
+  expect(shown.indexOf("Cancelled.")).toBeGreaterThan(
+    shown.indexOf("Waiting for the browser"),
+  );
+  input.destroy();
+  output.destroy();
+});
+
+it("browser callback completion does not claim that the person cancelled", async () => {
+  const input = new PassThrough(),
+    output = new PassThrough();
+  let shown = "";
+  output.on("data", (chunk: Buffer) => {
+    shown += chunk.toString();
+  });
+  const cli = new Cli({ brand: "fungi", input, output, interactive: true });
+  const interaction = linearAuthInteraction(true, cli),
+    controller = new AbortController();
+  interaction.notify({
+    type: "auth_url",
+    url: "https://example.test/authorize",
+  });
+  const answer = interaction.prompt({
+    type: "manual_code",
+    message: "Paste final redirect URL",
+    signal: controller.signal,
+  });
+  controller.abort();
+  await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+  expect(shown).not.toContain("Cancelled.");
+  input.destroy();
+  output.destroy();
 });

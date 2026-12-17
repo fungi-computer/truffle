@@ -1,5 +1,35 @@
 # @fungi.computer/truffle
 
+## 0.24.45
+
+### Patch Changes
+
+- Changes since 0.24.44:
+
+  - fix(local): name the available providers when --provider is unknown
+  - fix(spore): keep retry commands intact when pasted
+  - fix(spore): make terminal sign-in cancellation clear
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/lantern@0.4.9
+  - @fungi.computer/shiitake@0.25.48
+  - @fungi.computer/watchdog@0.2.4
+  - @fungi.computer/graft@0.3.43
+  - @fungi.computer/knapsack@0.4.66
+  - @fungi.computer/mycelium@0.6.15
+  - @fungi.computer/nacre@0.16.27
+  - @fungi.computer/session-wire@0.0.44
+  - @fungi.computer/shiitake-extensions@0.17.48
+  - @fungi.computer/zookeeper@0.1.48
+  - @fungi.computer/agar@0.44.3
+  - @fungi.computer/approvals@0.5.5
+  - @fungi.computer/bird-dog@0.3.17
+  - @fungi.computer/carrier@0.3.5
+  - @fungi.computer/veil@0.13.5
+  - @fungi.computer/seam@0.2.18
+
 ## 0.24.44
 
 ### Patch Changes

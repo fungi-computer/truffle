@@ -260,6 +260,16 @@ function interactionFor(
   };
 }
 
+/** An unknown --provider names the typo and the ids that would have worked. */
+function unknownProvider(
+  requested: string,
+  providers: readonly Provider[],
+): Error {
+  return new Error(
+    `There is no provider named "${requested}". Choose one of: ${providers.map((provider) => provider.id).join(", ")}.`,
+  );
+}
+
 async function chooseProvider(
   providers: readonly Provider[],
   requested: string | undefined,
@@ -271,8 +281,7 @@ async function chooseProvider(
 ): Promise<Provider> {
   if (requested !== undefined) {
     const provider = providers.find((candidate) => candidate.id === requested);
-    if (provider === undefined)
-      throw new Error(`Unknown provider: ${requested}`);
+    if (provider === undefined) throw unknownProvider(requested, providers);
     return provider;
   }
   const id = await interactionFor(signal, input, output, supplied).prompt({
@@ -561,7 +570,7 @@ async function status(
       ? providers
       : providers.filter((provider) => provider.id === providerId);
   if (providerId !== undefined && selected.length === 0)
-    throw new Error(`Unknown provider: ${providerId}`);
+    throw unknownProvider(providerId, providers);
   const statuses: LocalAuthStatus[] = [];
   for (const provider of selected) {
     const checked = await models.checkAuth(provider.id, { signal });

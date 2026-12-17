@@ -575,6 +575,28 @@ describe("Local auth CLI", () => {
     expect(logout).toHaveBeenCalledWith("second", expect.any(Object));
   });
 
+  it("names the available providers when --provider is not one of them", async () => {
+    const models: AuthModels = {
+      getAuth: () => Promise.resolve(undefined),
+      getProviders: () => [
+        provider("first", { apiKey: { name: "First", resolve: noAuth } }),
+        provider("second", { apiKey: { name: "Second", resolve: noAuth } }),
+      ],
+      checkAuth: vi.fn(() => Promise.resolve(undefined)),
+      login: vi.fn(),
+      logout: vi.fn(),
+    };
+    const failure =
+      /There is no provider named "nonesuch"\. Choose one of: first, second\./;
+
+    await expect(
+      runLocalAuthCli(["login", "--provider", "nonesuch"], options(models)),
+    ).rejects.toThrow(failure);
+    await expect(
+      runLocalAuthCli(["status", "--provider", "nonesuch"], options(models)),
+    ).rejects.toThrow(failure);
+  });
+
   it("limits status to an explicitly selected provider", async () => {
     const checkAuth = vi.fn(() => Promise.resolve(undefined));
     const models: AuthModels = {

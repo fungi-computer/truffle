@@ -26,6 +26,7 @@ export function linearAuthInteraction(
   interactive: boolean,
   cli = new Cli({ brand: "fungi", interactive }),
 ): AuthInteraction {
+  let browserWait = false;
   return {
     async prompt(prompt) {
       if (!interactive && prompt.type === "manual_code") {
@@ -89,6 +90,11 @@ export function linearAuthInteraction(
           textOptions.placeholder = prompt.placeholder;
         answer = await cli.text(textOptions);
       }
+      if (prompt.type === "manual_code") {
+        if (browserWait && isCancel(answer) && !prompt.signal?.aborted)
+          cli.cancel("Cancelled. Browser sign-in stopped.");
+        browserWait = false;
+      }
       if (isCancel(answer))
         throw new DOMException("Login cancelled.", "AbortError");
       return answer;
@@ -96,6 +102,7 @@ export function linearAuthInteraction(
     notify(event: NotifiedEvent) {
       switch (event.type) {
         case "auth_url": {
+          browserWait = true;
           const heading =
             event.providerLabel === undefined
               ? "Sign in"
@@ -104,7 +111,7 @@ export function linearAuthInteraction(
           // URL itself follows as one framed, unbroken line for copying.
           cli.info(heading);
           cli.info(cli.link("Open sign-in page", event.url));
-          cli.url(event.url);
+          cli.literal(event.url);
           cli.info(
             event.instructions === undefined
               ? defaultAuthUrlInstructions
