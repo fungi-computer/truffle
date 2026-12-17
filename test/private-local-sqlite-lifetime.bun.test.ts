@@ -163,7 +163,18 @@ test.skipIf(process.platform !== "linux")(
         "Retained fixture fact",
         "Retained fixture fact",
       ];
-      async function readBatch() {
+      const paths = selections.map((selected) => selected.databasePath);
+      const sidecars = paths.map((path) => `${path}.owner.sqlite`);
+      const expectReadersClosed = async () => {
+        // A stale sub-agents roster can start another read during /inspect.
+        // Unchanged rows publish no update, so observe the child's close directly.
+        const deadline = AbortSignal.timeout(2_000);
+        let counts = await databaseFds(pid, paths);
+        while (counts.some((count) => count > 1) && !deadline.aborted)
+          counts = await databaseFds(pid, paths);
+        expect(counts).toEqual([1, 1]);
+      };
+      const readBatch = async () => {
         await Promise.all(
           selections.map(async (selected, index) => {
             const invocationRoot = projects[index];
@@ -192,9 +203,9 @@ test.skipIf(process.platform !== "linux")(
             expect(JSON.stringify(listing)).toContain(selected.sessionId);
           }),
         );
-      }
-      const paths = selections.map((selected) => selected.databasePath);
-      const sidecars = paths.map((path) => `${path}.owner.sqlite`);
+        await expectReadersClosed();
+        expect(await databaseFds(pid, sidecars)).toEqual([1, 1]);
+      };
       const manager = createPrivateLocalServiceManager({
         directory,
         executionPath: "/usr/bin:/bin",
@@ -202,8 +213,7 @@ test.skipIf(process.platform !== "linux")(
       // A Session's first projection read starts the sub-agents roster's
       // background refresh, whose Agent listing opens each store read-only.
       // Its connection closes before the refresh publishes the roster, so wait
-      // for that publication; later reads within the roster's one-second
-      // freshness reuse it without another read.
+      // for that first publication before exercising concurrent reads.
       for (const [index, selected] of selections.entries()) {
         const connection = await manager.connect(
           {
@@ -231,14 +241,7 @@ test.skipIf(process.platform !== "linux")(
           await connection.close();
         }
       }
-      await readBatch();
-      expect(await databaseFds(pid, paths)).toEqual([1, 1]);
-      expect(await databaseFds(pid, sidecars)).toEqual([1, 1]);
-      for (let batch = 0; batch < 12; batch++) {
-        await readBatch();
-        expect(await databaseFds(pid, paths)).toEqual([1, 1]);
-        expect(await databaseFds(pid, sidecars)).toEqual([1, 1]);
-      }
+      for (let batch = 0; batch < 13; batch++) await readBatch();
       const connection = await manager.connect(
         {
           invocationRoot: projects[0],
@@ -280,7 +283,7 @@ test.skipIf(process.platform !== "linux")(
       } finally {
         await connection.close();
       }
-      expect(await databaseFds(pid, paths)).toEqual([1, 1]);
+      await expectReadersClosed();
 
       // A real exclusive SQLite lock exercises error decoding and finally release.
       const lockedPath = paths[1];
@@ -332,7 +335,6 @@ test.skipIf(process.platform !== "linux")(
       });
       await assert.rejects(cancelled, /Fixture cancelled discovery/u);
       await readBatch();
-      expect(await databaseFds(pid, paths)).toEqual([1, 1]);
     } finally {
       // This child was created here; the current service's ordinary stop is SIGTERM.
       child.kill("SIGTERM");
