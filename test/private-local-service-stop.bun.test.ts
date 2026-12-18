@@ -1,3 +1,4 @@
+import { signalProcessGroup } from "../../../tooling/proof-runner/process-group.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -145,7 +146,7 @@ describe("fungi stop", () => {
       expect(await readdir(records)).toEqual([]);
     } finally {
       if (groupId !== undefined && groupAlive(groupId))
-        process.kill(-groupId, "SIGKILL");
+        signalProcessGroup(groupId, "SIGKILL");
       await service.close();
     }
   }, 30_000);

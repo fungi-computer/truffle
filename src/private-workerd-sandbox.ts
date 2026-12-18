@@ -22,6 +22,8 @@ import {
   type SandboxValue,
 } from "@fungi.computer/mycelium";
 import { FilesEditError } from "@fungi.computer/knapsack";
+// Share Oyster's Wrangler Miniflare pin, including its prerelease versions,
+// so a trial fetches one matching Workerd binary instead of another release.
 import {
   convertV4MiniflareOptions,
   Miniflare,

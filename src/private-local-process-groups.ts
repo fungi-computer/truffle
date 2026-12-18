@@ -1,3 +1,4 @@
+import { signalProcessGroup } from "./signal-process-group.js";
 import {
   capturePrivateLocalConfigRoot,
   type PrivateLocalConfigRoot,
@@ -132,7 +133,7 @@ export async function removeProcessGroupRecord(
 
 function signalGroup(groupId: number, signal: "SIGKILL"): void {
   try {
-    process.kill(-groupId, signal);
+    signalProcessGroup(groupId, signal);
   } catch (cause) {
     if (!isErrno(cause, "ESRCH") && !isErrno(cause, "EPERM")) throw cause;
   }

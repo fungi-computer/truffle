@@ -1,3 +1,4 @@
+import { signalProcessGroup } from "./signal-process-group.js";
 import { realpath } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import process from "node:process";
@@ -406,7 +407,7 @@ function groupState(groupId: number) {
 function signalGroup(groupId: number, signal: NodeJS.Signals) {
   return Effect.sync(() => {
     try {
-      process.kill(-groupId, signal);
+      signalProcessGroup(groupId, signal);
       return true;
     } catch (error) {
       if (!(error instanceof Error)) throw error;

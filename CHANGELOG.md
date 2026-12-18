@@ -1,5 +1,55 @@
 # @fungi.computer/truffle
 
+## 0.24.50
+
+### Patch Changes
+
+- Changes since 0.24.49:
+
+  - fix(repository): hash the process group helper for six test tasks and brace
+    helper test arrows
+  - fix(repository): close the group-kill rule's bypasses and pin its owners by
+    exact path
+  - fix(repository): let the owned session signal and the Computer test kill by
+    integer pid
+  - fix(repository): signal process groups in packages and apps only through
+    guarded helpers
+  - fix(oyster): preserve bundled runtime resources
+  - fix(oyster): preserve bundled runtime resources
+  - perf(oyster): cut first-run installation work
+  - fix(oyster): share the trial workerd runtime
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.45.2
+  - @fungi.computer/approvals@0.6.1
+  - @fungi.computer/cordyceps@0.5.1
+  - @fungi.computer/gills@0.4.1
+  - @fungi.computer/knapsack@0.4.69
+  - @fungi.computer/lantern@0.4.10
+  - @fungi.computer/nacre@0.17.0
+  - @fungi.computer/seam@0.2.19
+  - @fungi.computer/session-wire@0.0.49
+  - @fungi.computer/shiitake-extensions@0.17.53
+  - @fungi.computer/shiitake@0.25.53
+  - @fungi.computer/veil@0.14.0
+  - @fungi.computer/carrier@0.3.6
+  - @fungi.computer/watchdog@0.2.5
+  - @fungi.computer/graft@0.3.48
+  - @fungi.computer/mycelium@0.6.18
+  - @fungi.computer/zookeeper@0.1.53
+  - @fungi.computer/bird-dog@0.3.18
+
 ## 0.24.49
 
 ### Patch Changes

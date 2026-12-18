@@ -1,3 +1,4 @@
+import { signalProcessGroup } from "../../../tooling/proof-runner/process-group.mjs";
 import { expect, test } from "bun:test";
 import { spawn } from "bun";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -86,7 +87,7 @@ test.skipIf(process.platform !== "linux")(
       ).toEqual([]);
     } finally {
       owner.child.kill("SIGKILL");
-      if (alive(owner.groupId)) process.kill(-owner.groupId, "SIGKILL");
+      if (alive(owner.groupId)) signalProcessGroup(owner.groupId, "SIGKILL");
       await rm(owner.area, { recursive: true, force: true });
     }
   },
@@ -114,7 +115,7 @@ test.skipIf(process.platform !== "linux")(
       expect(alive(owner.groupId)).toBe(true);
     } finally {
       owner.child.kill("SIGKILL");
-      if (alive(owner.groupId)) process.kill(-owner.groupId, "SIGKILL");
+      if (alive(owner.groupId)) signalProcessGroup(owner.groupId, "SIGKILL");
       await rm(owner.area, { recursive: true, force: true });
     }
   },
@@ -176,7 +177,7 @@ await new Promise(() => undefined);`,
       if (fixturePid !== undefined && alive(fixturePid))
         process.kill(fixturePid, "SIGKILL");
       if (groupId !== undefined && alive(groupId))
-        process.kill(-groupId, "SIGKILL");
+        signalProcessGroup(groupId, "SIGKILL");
       await rm(area, { recursive: true, force: true });
     }
   },
@@ -210,7 +211,7 @@ test.skipIf(process.platform !== "linux")(
     } finally {
       owner.child.kill("SIGKILL");
       if (moved > 1 && alive(moved)) process.kill(moved, "SIGKILL");
-      if (alive(owner.groupId)) process.kill(-owner.groupId, "SIGKILL");
+      if (alive(owner.groupId)) signalProcessGroup(owner.groupId, "SIGKILL");
       await rm(owner.area, { recursive: true, force: true });
       await rm(area, { recursive: true, force: true });
     }

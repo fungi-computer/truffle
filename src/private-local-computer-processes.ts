@@ -1,3 +1,4 @@
+import { signalProcessGroup } from "./signal-process-group.js";
 import {
   spawn,
   type ChildProcess,
@@ -184,7 +185,7 @@ class PrivateLocalProcessLimitError extends Error {
 /** Signal a whole process group; false when no member could be signalled. */
 function signalGroup(groupId: number, signal: NodeJS.Signals) {
   try {
-    process.kill(-groupId, signal);
+    signalProcessGroup(groupId, signal);
     return true;
   } catch (error) {
     if (

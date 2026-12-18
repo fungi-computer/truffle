@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
+import { parseArgs, inspect } from "node:util";
+import { writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import {
   attachPrivateLocalComputer,
@@ -36,25 +38,44 @@ async function main() {
     }
     const input = attachment.parse(JSON.parse(text));
     controller.signal.throwIfAborted();
-    const attached = await attachPrivateLocalComputer(
-      input.endpoint,
-      {
-        computer: input.computer,
-        computerId: input.computerId,
-        folderPath: input.folderPath,
-      },
-      { credentialPath: input.credentialPath, ownerKey: input.ownerKey },
-    );
-    if (attached.kind !== "attached") throw new Error("Attachment refused");
-    controller.signal.throwIfAborted();
-    await runPrivateLocalComputer(input.endpoint, attached.computerId, {
-      credentialPath: input.credentialPath,
-      signal: controller.signal,
-      onStatus(status) {
-        if (status.kind === "online")
-          process.stdout.write('{"kind":"online"}\n');
-      },
-    });
+    try {
+      const attached = await attachPrivateLocalComputer(
+        input.endpoint,
+        {
+          computer: input.computer,
+          computerId: input.computerId,
+          folderPath: input.folderPath,
+        },
+        { credentialPath: input.credentialPath, ownerKey: input.ownerKey },
+      );
+      if (attached.kind !== "attached") throw new Error("Attachment refused");
+      controller.signal.throwIfAborted();
+      await runPrivateLocalComputer(input.endpoint, attached.computerId, {
+        credentialPath: input.credentialPath,
+        signal: controller.signal,
+        onStatus(status) {
+          if (status.kind === "online")
+            process.stdout.write('{"kind":"online"}\n');
+        },
+      });
+    } catch (cause) {
+      // Keep attachment credentials off diagnostic streams. The caller already
+      // owns this private credential directory; retain the failure beside it.
+      try {
+        await writeFile(
+          join(dirname(input.credentialPath), "computer.log"),
+          inspect(cause, { depth: 4 }) + "\n",
+          { mode: 0o600 },
+        );
+      } catch (logCause) {
+        throw new AggregateError(
+          [cause, logCause],
+          "Computer failed and its private diagnostic log could not be written.",
+          { cause: logCause },
+        );
+      }
+      throw cause;
+    }
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
