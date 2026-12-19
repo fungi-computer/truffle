@@ -490,10 +490,16 @@ it("steers a Local reply into the same active parent run at its safe boundary", 
   }
 }, 60_000);
 
-it("lists the Agents a Local Agent created, by createdBy, in every one of its conversations, and no peer it only sent work to", async () => {
-  const parentContexts: Context[] = [];
-  const spawnAndSend: FauxResponseStep = (context) => {
-    parentContexts.push(structuredClone(context));
+it.each(["natural", "batched"] as const)(
+  "lists created Agents in every conversation and excludes peers sent work (%s replies)",
+  checkSubagentRoster,
+  60_000,
+);
+
+async function checkSubagentRoster(timing: "natural" | "batched") {
+  const parentInCall = Promise.withResolvers<undefined>();
+  const bothWaiting = Promise.withResolvers<undefined>();
+  const spawnAndSend: FauxResponseStep = () => {
     return fauxAssistantMessage(
       fauxToolCall("execute", {
         code: `async () => { const made = await agents.create({ requestId: "spawn-one" }); await agents.send({ agentId: ${JSON.stringify(ids.child)}, sessionId: "main", requestId: "find-answer", text: "Find the answer", delivery: "followUp" }); await agents.send({ agentId: ${JSON.stringify(ids.child)}, sessionId: "main", requestId: "find-answer-again", text: "And once more", delivery: "followUp" }); return made.agentId; }`,
@@ -504,12 +510,19 @@ it("lists the Agents a Local Agent created, by createdBy, in every one of its co
   const local = await project(
     [
       spawnAndSend,
-      capture(parentContexts, "Spawned"),
-      capture(parentContexts, "Reply received"),
-      capture(parentContexts, "Second reply received"),
+      async () => {
+        parentInCall.resolve(undefined);
+        if (timing === "batched") await bothWaiting.promise;
+        return fauxAssistantMessage("Spawned");
+      },
+      () => fauxAssistantMessage("Reply received"),
+      () => fauxAssistantMessage("Second reply received"),
     ],
     [
-      () => fauxAssistantMessage("Child result"),
+      async () => {
+        if (timing === "batched") await parentInCall.promise;
+        return fauxAssistantMessage("Child result");
+      },
       () => fauxAssistantMessage("Again"),
     ],
   );
@@ -528,6 +541,18 @@ it("lists the Agents a Local Agent created, by createdBy, in every one of its co
     await local.parent.session.send("Spawn and delegate", {
       requestId: "parent-prompt",
     });
+    if (timing === "batched") {
+      // Hold the second model call until both replies await the same safe point.
+      await until(
+        () => local.parent.session.read(),
+        (snapshot) =>
+          snapshot.pending.prompts.filter(
+            ({ delivery }) => delivery === "steer",
+          ).length === 2,
+        "both child replies to wait for steering",
+      );
+      bothWaiting.resolve(undefined);
+    }
     const listed = await until(
       () => slot("main"),
       (value) => {
@@ -575,22 +600,32 @@ it("lists the Agents a Local Agent created, by createdBy, in every one of its co
       agents: [{ agentId: made?.agentId, state: "idle" }],
       counts: { needs_you: 0, idle: 1 },
     });
-    // Both replies wake the parent's own turns, which can still be running
-    // when the rows settle. Closing interrupts such a turn; one interrupted in
-    // an extension prompt hook cannot prove a drain and close refuses it. Let
-    // the parent take its last scripted turn and rest before closing.
+    // The roster can settle before the replies. Both steers may share one
+    // model call, so wait for both child commands and a drained parent queue.
     await until(
-      () => owner().getSession("main").read(),
-      (snapshot) =>
-        parentContexts.length === 4 &&
-        snapshot.activity.queue.state === "idle" &&
-        snapshot.pending.total === 0,
+      () => local.parent.session.read(),
+      (snapshot) => {
+        if (
+          snapshot.activity.queue.state !== "idle" ||
+          snapshot.pending.total !== 0
+        )
+          return false;
+        const replies = new Set<string>();
+        for (const { meta } of userLines(snapshot)) {
+          const reply = messageDelegationReply(meta);
+          if (reply?.agentId === ids.child && reply.outcome === "completed")
+            replies.add(reply.commandId);
+        }
+        return replies.size === 2;
+      },
       "the parent's main Session at rest",
     );
   } finally {
+    parentInCall.resolve(undefined);
+    bothWaiting.resolve(undefined);
     await local.owners.close();
   }
-}, 60_000);
+}
 
 it("an Agent still waiting for delegated work reports it as pending until the child settles", async () => {
   const parentContexts: Context[] = [];
