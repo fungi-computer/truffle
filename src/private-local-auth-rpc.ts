@@ -24,6 +24,7 @@ import { OpenAIIdentityUnavailable } from "./subscription-identity.js";
 
 const requestSchema = z.object({
   command: z.enum(["login", "logout", "status"]),
+  savedOnly: z.boolean().optional(),
   provider: z.string().optional(),
   authType: z.enum(["oauth", "api_key"]).optional(),
   method: z.string().optional(),
@@ -38,8 +39,9 @@ const authStatusSchema = z.discriminatedUnion("state", [
   z.object({
     providerId: z.string(),
     providerName: z.string(),
-    state: z.literal("configured"),
+    state: z.enum(["configured", "saved"]),
     type: z.enum(["oauth", "api_key"]),
+    verified: z.boolean().optional(),
   }),
   z.object({
     providerId: z.string(),
@@ -456,6 +458,7 @@ export class PrivateLocalAuthTarget
     const signal = this.#controller.signal;
     try {
       const result = await this.#run(args, {
+        savedOnly: request.savedOnly === true,
         interaction: {
           signal,
           notify: (event) => {

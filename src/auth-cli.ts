@@ -41,7 +41,8 @@ export type LocalAuthStatus =
   | Readonly<{
       providerId: string;
       providerName: string;
-      state: "configured";
+      state: "configured" | "saved";
+      verified?: boolean | undefined;
       type: AuthType;
     }>
   | Readonly<{
@@ -82,10 +83,12 @@ export type LocalAuthCliOptions = {
   output?: NodeJS.WritableStream;
   signals?: SignalProcess;
   interaction?: AuthInteraction;
+  /** Read removable credential metadata without resolving or verifying a key. */
+  savedOnly?: boolean;
   /** Render instructions for an admitted TUI pane rather than a CLI invocation. */
   inPane?: boolean;
   /**
-   * The saved credentials, to report subscription sign-ins no slot serves.
+   * The credential inventory for sign-out and inactive subscriptions.
    * Defaults to the store of the collection Local opens itself, and to none
    * for a collection the caller supplies.
    */
@@ -124,7 +127,9 @@ function writeMessage(
   else output.write(`${message}\n`);
 }
 
-function providerLabel(provider: Provider): string {
+type ProviderIdentity = Pick<Provider, "id" | "name">;
+
+function providerLabel(provider: ProviderIdentity): string {
   return provider.name === provider.id
     ? provider.name
     : `${provider.name} (${provider.id})`;
@@ -263,22 +268,22 @@ function interactionFor(
 /** An unknown --provider names the typo and the ids that would have worked. */
 function unknownProvider(
   requested: string,
-  providers: readonly Provider[],
+  providers: readonly ProviderIdentity[],
 ): Error {
   return new Error(
     `There is no provider named "${requested}". Choose one of: ${providers.map((provider) => provider.id).join(", ")}.`,
   );
 }
 
-async function chooseProvider(
-  providers: readonly Provider[],
+async function chooseProvider<T extends ProviderIdentity>(
+  providers: readonly T[],
   requested: string | undefined,
   signal: AbortSignal,
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
   supplied?: AuthInteraction,
   message = "Choose a provider",
-): Promise<Provider> {
+): Promise<T> {
   if (requested !== undefined) {
     const provider = providers.find((candidate) => candidate.id === requested);
     if (provider === undefined) throw unknownProvider(requested, providers);
@@ -491,6 +496,19 @@ async function verifyLocalApiKey(
   return "verified";
 }
 
+async function effectiveApiKey(
+  models: LocalAuthModels,
+  providerId: string,
+  signal?: AbortSignal,
+) {
+  const resolved = await models.getAuth(
+    providerId,
+    signal === undefined ? {} : { signal },
+  );
+  const key = resolved?.auth.apiKey;
+  return key?.trim() ? key : undefined;
+}
+
 /** Verify the effective key, including Pi's ambient credential resolution. */
 export async function verifyLocalProviderApiKey(
   models: LocalAuthModels,
@@ -498,60 +516,63 @@ export async function verifyLocalProviderApiKey(
   signal?: AbortSignal,
 ): Promise<LocalApiKeyVerification> {
   const provider = models.getProviders().find((one) => one.id === providerId);
-  const resolved = await models.getAuth(providerId);
-  if (provider === undefined || resolved?.auth.apiKey === undefined)
+  const key = await effectiveApiKey(models, providerId, signal);
+  if (provider === undefined || key === undefined)
     throw new LocalApiKeyRefusal(
       "missing",
       providerId === "openai" ? "OpenAI" : "Anthropic",
     );
-  return verifyLocalApiKey(provider, resolved.auth.apiKey, signal);
+  return verifyLocalApiKey(provider, key, signal);
 }
 
-const credentialLabel = { oauth: "subscription", api_key: "API key" } as const;
+type ProviderStatus = { status: LocalAuthStatus; message?: string };
 
-/**
- * Signed-in providers first, then one summary line; the full catalog only
- * when one provider is asked for by name.
- */
-function statusLines(
-  statuses: readonly LocalAuthStatus[],
-  explicit: boolean,
-  inPane: boolean,
-): readonly string[] {
-  const login = inPane ? "/login" : "fungi login";
-  const label = (status: LocalAuthStatus) =>
-    status.providerName === status.providerId
-      ? status.providerName
-      : `${status.providerName} (${status.providerId})`;
-  const signedIn = statuses.flatMap((status) =>
-    status.state === "configured"
-      ? [`${label(status)}: signed in (${credentialLabel[status.type]})`]
-      : [],
-  );
-  // A kept subscription sign-in is always worth a line, even in the summary.
-  const inactive = statuses.flatMap((status) =>
-    status.state === "inactive"
-      ? [`${label(status)}: ${inactiveSubscriptionNotice}`]
-      : [],
-  );
-  if (explicit)
-    return [
-      ...signedIn,
-      ...inactive,
-      ...statuses.flatMap((status) =>
-        status.state === "unconfigured"
-          ? [`${label(status)}: not signed in`]
-          : [],
-      ),
-    ];
-  const others = statuses.length - signedIn.length - inactive.length;
-  return signedIn.length === 0
-    ? [...inactive, `No model connected. Use ${login}.`]
-    : [
-        ...signedIn,
-        ...inactive,
-        `${String(others)} other providers available. Use ${login} to add one.`,
-      ];
+async function providerStatus(
+  models: LocalAuthModels,
+  provider: Provider,
+  inactive: boolean,
+  signal: AbortSignal,
+): Promise<ProviderStatus> {
+  const identity = { providerId: provider.id, providerName: provider.name };
+  const checked = await models.checkAuth(provider.id, { signal });
+  const missing = { ...identity, state: "unconfigured" } as const;
+  if (checked === undefined)
+    return inactive
+      ? {
+          status: { ...identity, state: "inactive" },
+          message: inactiveSubscriptionNotice,
+        }
+      : { status: missing };
+  const status = {
+    ...identity,
+    state: "configured",
+    type: checked.type,
+  } as const;
+  if (checked.type === "oauth")
+    return { status, message: "signed in (subscription)" };
+  if (provider.id !== "openai" && provider.id !== "anthropic") {
+    const key = await effectiveApiKey(models, provider.id, signal);
+    return key === undefined
+      ? { status: missing, message: "No API key could be resolved." }
+      : { status, message: "API key configured" };
+  }
+  try {
+    const verification = await verifyLocalProviderApiKey(
+      models,
+      provider.id,
+      signal,
+    );
+    return {
+      status: { ...status, verified: verification === "verified" },
+      message:
+        verification === "verified"
+          ? "signed in (API key)"
+          : "Limited API key (HTTP 403). Models access was not verified.",
+    };
+  } catch (cause) {
+    if (!(cause instanceof LocalApiKeyRefusal)) throw cause;
+    return { status: missing, message: cause.message };
+  }
 }
 
 async function status(
@@ -571,55 +592,70 @@ async function status(
       : providers.filter((provider) => provider.id === providerId);
   if (providerId !== undefined && selected.length === 0)
     throw unknownProvider(providerId, providers);
-  const statuses: LocalAuthStatus[] = [];
-  for (const provider of selected) {
-    const checked = await models.checkAuth(provider.id, { signal });
-    statuses.push(
-      checked === undefined
-        ? inactive.some((entry) => entry.providerId === provider.id)
-          ? {
-              providerId: provider.id,
-              providerName: provider.name,
-              state: "inactive",
-            }
-          : {
-              providerId: provider.id,
-              providerName: provider.name,
-              state: "unconfigured",
-            }
-        : {
-            providerId: provider.id,
-            providerName: provider.name,
-            state: "configured",
-            type: checked.type,
-          },
+  const results: ProviderStatus[] = [];
+  for (const provider of selected)
+    results.push(
+      await providerStatus(
+        models,
+        provider,
+        inactive.some((entry) => entry.providerId === provider.id),
+        signal,
+      ),
     );
-  }
-  // A saved sign-in whose provider this collection no longer lists.
   if (providerId === undefined)
     for (const entry of inactive)
       if (!providers.some((provider) => provider.id === entry.providerId))
-        statuses.push({ ...entry, state: "inactive" });
-  for (const line of statusLines(statuses, providerId !== undefined, inPane))
-    writeMessage(output, interaction, line);
+        results.push({
+          status: { ...entry, state: "inactive" },
+          message: inactiveSubscriptionNotice,
+        });
+  const statuses = results.map(({ status }) => status);
+  const login = inPane ? "/login" : "fungi login";
+  let others = 0;
+  for (const { status, message } of results) {
+    if (message === undefined && providerId === undefined) {
+      others++;
+      continue;
+    }
+    const label =
+      status.providerName === status.providerId
+        ? status.providerName
+        : `${status.providerName} (${status.providerId})`;
+    writeMessage(
+      output,
+      interaction,
+      `${label}: ${message ?? "not signed in"}`,
+    );
+  }
+  if (providerId === undefined)
+    writeMessage(
+      output,
+      interaction,
+      statuses.some((entry) => entry.state === "configured")
+        ? `${String(others)} other providers available. Use ${login} to add one.`
+        : `No model connected. Use ${login}.`,
+    );
   return {
     kind: "status",
-    providers: Object.freeze(
-      statuses.map((providerStatus) => Object.freeze(providerStatus)),
-    ),
+    providers: Object.freeze(statuses.map((entry) => Object.freeze(entry))),
   };
 }
 
-async function signedInProviders(
+// A saved key can be expired, offline or unsupported by the verifier.
+// A removed extension can leave a credential with no current registry entry.
+function savedProviders(
   models: LocalAuthModels,
-  providers: readonly Provider[],
-  signal: AbortSignal,
-): Promise<readonly Provider[]> {
-  const signedIn: Provider[] = [];
-  for (const provider of providers)
-    if ((await models.checkAuth(provider.id, { signal })) !== undefined)
-      signedIn.push(provider);
-  return signedIn;
+  entries: readonly SavedCredential[],
+) {
+  const names = new Map(
+    models.getProviders().map((provider) => [provider.id, provider.name]),
+  );
+  return entries.map(({ providerId, type }) => ({
+    providerId,
+    providerName: names.get(providerId) ?? providerId,
+    type,
+    state: "saved" as const,
+  }));
 }
 
 async function runCommand(
@@ -647,20 +683,14 @@ async function runCommand(
     await login(models, command, signal, input, output, host, interaction);
     return { kind: "completed" };
   }
-  const providers = models.getProviders();
-  // A kept subscription sign-in that nothing serves can still be removed.
-  const kept = new Set(
-    inactiveSubscriptions(await saved(), providers).map(
-      (entry) => entry.providerId,
-    ),
+  const stored = savedProviders(models, await saved()).map(
+    ({ providerId, providerName }) => ({ id: providerId, name: providerName }),
   );
   const candidates =
-    command.provider === undefined
-      ? [
-          ...(await signedInProviders(models, providers, signal)),
-          ...providers.filter((provider) => kept.has(provider.id)),
-        ]
-      : providers;
+    command.provider === undefined ||
+    stored.some((item) => item.id === command.provider)
+      ? stored
+      : models.getProviders();
   if (candidates.length === 0) {
     writeMessage(
       output,
@@ -754,10 +784,17 @@ export async function runLocalAuthCli(
       (options.models === undefined
         ? () => createPrivateCredentialStore(credentialPath).list()
         : () => Promise.resolve([]));
+    const models =
+      options.models ??
+      (await openPrivateModels(credentialPath, { configRoot }));
+    if (command.type === "status" && options.savedOnly)
+      return {
+        kind: "status",
+        providers: savedProviders(models, await saved()),
+      };
     return await runCommand(
       command,
-      options.models ??
-        (await openPrivateModels(credentialPath, { configRoot })),
+      models,
       options.interaction?.signal === undefined
         ? controller.signal
         : AbortSignal.any([controller.signal, options.interaction.signal]),

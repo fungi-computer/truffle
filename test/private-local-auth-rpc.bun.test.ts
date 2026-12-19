@@ -168,6 +168,40 @@ test("a blank API key answered through the real runner arrives as plain 'No key 
   );
 });
 
+test("sign-out reads saved metadata through the service without checking provider access", async () => {
+  await withService(
+    (args, options) =>
+      runLocalAuthCli(args, {
+        ...options,
+        saved: () =>
+          Promise.resolve([{ providerId: "anthropic", type: "api_key" }]),
+        models: {
+          getProviders: () => builtinProviders(),
+          checkAuth: () =>
+            Promise.reject(new Error("Must not check access for sign-out")),
+          getAuth: () =>
+            Promise.reject(new Error("Must not resolve a key for sign-out")),
+          login: () => Promise.reject(new Error("unexpected login")),
+          logout: () => Promise.reject(new Error("unexpected logout")),
+        },
+      }),
+    async (manager) => {
+      const owner = localAccountOwner(manager, () => []);
+      assert.deepEqual(
+        await owner.access(new AbortController().signal, "saved"),
+        [
+          {
+            providerId: "anthropic",
+            providerName: "Anthropic",
+            type: "api_key",
+            state: "saved",
+          },
+        ],
+      );
+    },
+  );
+});
+
 test("native auth status crosses the service as typed provider state", async () => {
   await withService(
     (args) => {

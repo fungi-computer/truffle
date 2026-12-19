@@ -281,3 +281,34 @@ it("lists the providers a callback resolves asynchronously", async () => {
     "openai",
   ]);
 });
+
+it("requests saved provider metadata separately from sign-in status", async () => {
+  const auth = vi.fn<Parameters<typeof localAccountOwner>[0]["auth"]>(
+    (request) =>
+      Promise.resolve({
+        kind: "status",
+        providers: request.savedOnly
+          ? [
+              {
+                providerId: "anthropic",
+                providerName: "Anthropic",
+                state: "saved",
+                type: "api_key",
+              },
+            ]
+          : [
+              {
+                providerId: "anthropic",
+                providerName: "Anthropic",
+                state: "unconfigured",
+              },
+            ],
+      }),
+  );
+  const owner = localAccountOwner({ auth }, () => []);
+  const signal = new AbortController().signal;
+  expect(await owner.access(signal, "saved")).toMatchObject([
+    { providerId: "anthropic", type: "api_key" },
+  ]);
+  expect(await owner.access(signal)).toEqual([]);
+});

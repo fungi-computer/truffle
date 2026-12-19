@@ -553,14 +553,8 @@ describe("Local auth CLI", () => {
     expect(logout).not.toHaveBeenCalled();
     const offered: string[] = [];
     await runLocalAuthCli(["logout"], {
-      models: {
-        ...models,
-        checkAuth: vi.fn((id: string) =>
-          Promise.resolve(
-            id === "second" ? { type: "api_key" as const } : undefined,
-          ),
-        ),
-      },
+      models,
+      saved: () => Promise.resolve([{ providerId: "second", type: "api_key" }]),
       output: harness.output,
       interaction: {
         prompt: (prompt) => {
@@ -882,4 +876,115 @@ it("status in a TUI pane names /login instead of a shell command", async () => {
   });
   expect(harness.text()).toContain("No model connected. Use /login.");
   expect(harness.text()).not.toContain("fungi login");
+});
+
+for (const [key, status, expected] of [
+  [undefined, 200, "No OpenAI API key could be resolved."],
+  ["  ", 200, "No OpenAI API key could be resolved."],
+  ["fixture", 401, "OpenAI rejected this API key (HTTP 401)."],
+  ["fixture", 403, "Limited API key"],
+  ["fixture", 503, "OpenAI could not check the API key (HTTP 503)."],
+  ["fixture", 200, "signed in (API key)"],
+] as const) {
+  it(`status checks the effective OpenAI key before reporting ${expected} (${String(key?.length)})`, async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status }));
+    const harness = outputHarness();
+    const models: AuthModels = {
+      getProviders: () => [openaiProvider()],
+      getAuth: () =>
+        Promise.resolve(
+          key === undefined ? undefined : { auth: { apiKey: key } },
+        ),
+      checkAuth: () => Promise.resolve({ type: "api_key" }),
+      login: vi.fn(),
+      logout: vi.fn(),
+    };
+    const result = await runLocalAuthCli(["status"], {
+      models,
+      output: harness.output,
+    });
+    expect(harness.text()).toContain(expected);
+    expect(harness.text()).not.toContain("fixture");
+    expect(harness.text().includes("signed in (API key)")).toBe(
+      Boolean(key?.trim()) && status === 200,
+    );
+    expect(fetch).toHaveBeenCalledTimes(key?.trim() ? 1 : 0);
+    expect(result).toMatchObject({
+      providers: [
+        key?.trim() && (status === 200 || status === 403)
+          ? { state: "configured", verified: status === 200 }
+          : { state: "unconfigured" },
+      ],
+    });
+  });
+}
+
+it("status keeps other providers visible when a key is refused", async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const harness = outputHarness();
+  const models: AuthModels = {
+    getProviders: () => [
+      openaiProvider(),
+      provider("other", { apiKey: { name: "Other", resolve: noAuth } }),
+      provider("empty", { apiKey: { name: "Empty", resolve: noAuth } }),
+    ],
+    getAuth: (id) =>
+      Promise.resolve(
+        id === "empty" ? undefined : { auth: { apiKey: "fixture" } },
+      ),
+    checkAuth: () => Promise.resolve({ type: "api_key" }),
+    login: vi.fn(),
+    logout: vi.fn(),
+  };
+  await runLocalAuthCli(["status"], { models, output: harness.output });
+  expect(harness.text()).toContain("OpenAI rejected this API key (HTTP 401).");
+  expect(harness.text()).toContain("other: API key configured");
+  expect(harness.text()).toContain("empty: No API key could be resolved.");
+  expect(harness.text()).not.toContain("signed in (API key)");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("offers saved credentials for removal without resolving or verifying them", async () => {
+  const harness = outputHarness();
+  const models: AuthModels = {
+    getProviders: () => [
+      openaiProvider(),
+      provider("ambient", { apiKey: { name: "Ambient", resolve: noAuth } }),
+    ],
+    getAuth: vi.fn(),
+    checkAuth: vi.fn((id: string) =>
+      Promise.resolve(
+        id === "ambient" ? { type: "api_key" as const } : undefined,
+      ),
+    ),
+    login: vi.fn(),
+    logout: vi.fn(),
+  };
+  const saved = () =>
+    Promise.resolve([
+      { providerId: "openai", type: "api_key" },
+      { providerId: "removed-extension", type: "oauth" },
+    ] as const);
+  const offered: string[] = [];
+  await runLocalAuthCli(["logout"], {
+    models,
+    saved,
+    output: harness.output,
+    interaction: {
+      prompt: (request) => {
+        if (request.type === "select")
+          offered.push(...request.options.map((option) => option.id));
+        return Promise.resolve("removed-extension");
+      },
+      notify: vi.fn(),
+    },
+  });
+  expect(offered).toEqual(["openai", "removed-extension"]);
+  expect(models.logout).toHaveBeenCalledWith(
+    "removed-extension",
+    expect.any(Object),
+  );
+  expect(models.checkAuth).not.toHaveBeenCalled();
+  expect(models.getAuth).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
 });

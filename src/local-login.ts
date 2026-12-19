@@ -3,6 +3,7 @@ import type {
   AuthEvent,
   AuthInteraction,
   AuthPrompt,
+  AuthType,
   OAuthAuth,
   Provider,
 } from "@earendil-works/pi-ai";
@@ -46,7 +47,7 @@ export type LocalLoginFactoryV1 = (
   | Promise<readonly LocalLoginContributionV1[]>;
 
 /** A saved credential, as a credential store lists it. */
-export type SavedCredential = Readonly<{ providerId: string; type: string }>;
+export type SavedCredential = Readonly<{ providerId: string; type: AuthType }>;
 
 /**
  * What Local says, in one place, about a saved subscription sign-in that no
@@ -268,9 +269,11 @@ export function localAccountOwner(
   manager: Pick<PrivateLocalServiceManager, "auth">,
   providers: () => readonly Provider[] | Promise<readonly Provider[]>,
 ) {
-  const access = async (signal: AbortSignal) => {
+  const access = async (signal: AbortSignal, view?: "saved") => {
     const result = await manager.auth(
-      { command: "status" },
+      view === "saved"
+        ? { command: "status", savedOnly: true }
+        : { command: "status" },
       {
         signal,
         prompt: () => Promise.reject(new Error("Account status cannot prompt")),
@@ -279,9 +282,9 @@ export function localAccountOwner(
     );
     if (result.kind !== "status")
       throw new Error("Account status returned a non-status result");
-    return result.providers.filter(
-      (provider) => provider.state === "configured",
-    );
+    return result.providers
+      .filter((provider) => "type" in provider)
+      .filter((provider) => provider.state === (view ?? "configured"));
   };
   return {
     popularProviderIds: localPopularProviderIds,

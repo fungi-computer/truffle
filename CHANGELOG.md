@@ -1,5 +1,26 @@
 # @fungi.computer/truffle
 
+## 0.24.55
+
+### Patch Changes
+
+- Changes since 0.24.54:
+
+  - fix(spore): list saved sign-ins independently of key verification
+  - fix(spore): keep setup navigation in chat and verify api key status
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.45.6
+  - @fungi.computer/lantern@0.4.11
+  - @fungi.computer/shiitake@0.25.58
+  - @fungi.computer/nacre@0.17.5
+  - @fungi.computer/session-wire@0.0.54
+  - @fungi.computer/shiitake-extensions@0.17.58
+  - @fungi.computer/zookeeper@0.1.58
+  - @fungi.computer/graft@0.3.53
+
 ## 0.24.54
 
 ### Patch Changes

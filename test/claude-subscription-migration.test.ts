@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AuthInteraction } from "@earendil-works/pi-ai";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runLocalAuthCli } from "../src/auth-cli.js";
 import {
   inactiveSubscriptionNotice,
@@ -183,8 +183,16 @@ describe("without an extension", () => {
     await createPrivateCredentialStore(credentialPath).modify("anthropic", () =>
       Promise.resolve({ type: "api_key", key: "sk-replacement" }),
     );
-    const { text } = await status();
-    expect(text).toBe("Anthropic (anthropic): signed in (API key)\n");
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    try {
+      const { text } = await status();
+      expect(text).toBe("Anthropic (anthropic): signed in (API key)\n");
+      expect(request).toHaveBeenCalledOnce();
+    } finally {
+      request.mockRestore();
+    }
   });
 });
 
