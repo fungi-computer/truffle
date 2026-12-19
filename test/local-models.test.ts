@@ -140,6 +140,14 @@ describe("private Pi OpenAI composition", () => {
 
   it("projects maintained provider identity and auth metadata into choices", async () => {
     const choices = await listPrivateModels(await credentialPath());
+    const releases = choices
+      .filter(({ providerId }) => providerId === "openai")
+      .map(({ id }) => id);
+    expect(releases.slice(0, 3)).toEqual([
+      "gpt-6.2-astra",
+      "gpt-6.2-sol",
+      "gpt-6.1-terra",
+    ]);
     const openai = choices.find(
       ({ providerId, id }) => providerId === "openai" && id === "gpt-5.6-sol",
     );
@@ -149,11 +157,7 @@ describe("private Pi OpenAI composition", () => {
       id: "gpt-5.6-sol",
     });
     expect(openai?.reasoning).not.toContain("off");
-    expect(
-      choices
-        .filter(({ providerId }) => providerId === "openai")
-        .map(({ id }) => id),
-    ).toEqual(
+    expect(releases).toEqual(
       expect.arrayContaining([
         "gpt-6.2-astra",
         "gpt-6.2-sol",

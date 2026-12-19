@@ -1,3 +1,4 @@
+import { signalProcess } from "./signal-process-group.js";
 import {
   openPrivateWritableSqliteDatabase,
   type PrivateSqliteDatabase,
@@ -47,7 +48,7 @@ async function ownerIsLive(owner: ServiceLeaseOwner): Promise<boolean> {
   // Without precise identity we may retain a stale claim, but never steal a
   // possibly live one. Signal 0 checks existence; it does not terminate it.
   try {
-    process.kill(owner.pid, 0);
+    signalProcess(owner.pid, 0);
     return true;
   } catch (cause) {
     if (cause instanceof Error && "code" in cause) {

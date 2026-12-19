@@ -1,3 +1,4 @@
+import { popularProviderIds as localPopularProviderIds } from "@fungi.computer/shiitake/model-list";
 import type {
   ApiKeyAuth,
   AuthEvent,
@@ -16,15 +17,7 @@ import type { z } from "zod";
 
 import type { PrivateLocalServiceManager } from "./private-local-service.js";
 
-/** Display order for popular model providers; labels remain owned by Pi. */
-export const localPopularProviderIds = Object.freeze([
-  "fungi",
-  "openai",
-  "anthropic",
-  "deepseek",
-  "kimi-coding",
-  "openrouter",
-]);
+export { localPopularProviderIds };
 
 /**
  * What an installed extension's `./logins` entry contributes: Pi's own auth

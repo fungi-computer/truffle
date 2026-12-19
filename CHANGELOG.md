@@ -1,5 +1,30 @@
 # @fungi.computer/truffle
 
+## 0.25.0
+
+### Minor Changes
+
+- Changes since 0.24.56:
+
+  - fix(repository): separate self-signals and guard indirect process launches
+  - fix(repository): route process signals through validated owners
+  - fix(repository): require checked targets for shell signals
+  - feat(models): show connected providers and recent releases first
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.45.7
+  - @fungi.computer/cordyceps@0.5.2
+  - @fungi.computer/shiitake@0.26.0
+  - @fungi.computer/nacre@0.17.6
+  - @fungi.computer/session-wire@0.0.56
+  - @fungi.computer/shiitake-extensions@0.17.60
+  - @fungi.computer/zookeeper@0.1.60
+  - @fungi.computer/graft@0.3.55
+
 ## 0.24.56
 
 ### Patch Changes

@@ -1,3 +1,4 @@
+import { signalProcess } from "./signal-process-group.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { identifyLocalServiceProcess } from "./private-local-process-identity.js";
 import {
@@ -28,7 +29,7 @@ async function isServiceProcess(
 /** Signal `pid`; false when it has already exited. */
 function signalService(pid: number, signal: "SIGTERM" | "SIGKILL"): boolean {
   try {
-    process.kill(pid, signal);
+    signalProcess(pid, signal);
     return true;
   } catch (cause) {
     if (cause instanceof Error && "code" in cause && cause.code === "ESRCH")

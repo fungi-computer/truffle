@@ -1,3 +1,4 @@
+import { signalProcess } from "../../../tooling/proof-runner/process-group.mjs";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ afterEach(async () => {
 
 function alive(pid: number): boolean {
   try {
-    process.kill(pid, 0);
+    signalProcess(pid, 0);
     return true;
   } catch {
     return false;
@@ -47,7 +48,7 @@ it("Stop ends a command that moved itself into another process group, and what i
   const processes = createPrivateLocalComputerProcesses(root);
   const survivors: number[] = [];
   cleanups.push(async () => {
-    for (const pid of survivors) if (alive(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of survivors) if (alive(pid)) signalProcess(pid, "SIGKILL");
     await processes.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -85,7 +86,7 @@ it("Stop ends a server a command started through timeout", async () => {
   const processes = createPrivateLocalComputerProcesses(root);
   const survivors: number[] = [];
   cleanups.push(async () => {
-    for (const pid of survivors) if (alive(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of survivors) if (alive(pid)) signalProcess(pid, "SIGKILL");
     await processes.close();
     await rm(root, { recursive: true, force: true });
   });

@@ -1,3 +1,4 @@
+import { signalProcess } from "../../../tooling/proof-runner/process-group.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -197,7 +198,7 @@ describe("a Local service connection across a service restart", () => {
       try {
         const before = await first.session.read();
         const killed = first.service;
-        process.kill(killed.pid, "SIGKILL");
+        signalProcess(killed.pid, "SIGKILL");
         for (
           let attempt = 0;
           attempt < 200 && (await serviceOwnerIsLive(directory));

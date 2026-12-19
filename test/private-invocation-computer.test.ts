@@ -1,3 +1,4 @@
+import { signalProcessGroup } from "../../../tooling/proof-runner/process-group.mjs";
 import { directSandbox } from "@fungi.computer/mycelium/testing";
 import {
   access,
@@ -477,7 +478,7 @@ async function groupAbsent(parentPath: string) {
 function processGroupAbsent(groupId: number) {
   z.number().int().gt(1).parse(groupId);
   try {
-    process.kill(-groupId, 0);
+    signalProcessGroup(groupId, 0);
     return false;
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ESRCH") {

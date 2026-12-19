@@ -1,3 +1,4 @@
+import { signalProcessGroup } from "../../../tooling/proof-runner/process-group.mjs";
 import { directSandbox } from "@fungi.computer/mycelium/testing";
 import {
   access,
@@ -10,7 +11,6 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -288,7 +288,7 @@ async function start(computer: KnapsackComputer, command: string) {
 
 function groupAlive(pid: number) {
   try {
-    process.kill(-pid, 0);
+    signalProcessGroup(pid, 0);
     return true;
   } catch {
     return false;

@@ -1,4 +1,7 @@
-import { signalProcessGroup } from "../../../tooling/proof-runner/process-group.mjs";
+import {
+  signalProcess,
+  signalProcessGroup,
+} from "../../../tooling/proof-runner/process-group.mjs";
 import { expect, test } from "bun:test";
 import { spawn } from "bun";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -15,7 +18,7 @@ const fixture = new URL("./fixtures/process-group-owner.ts", import.meta.url)
 
 function alive(pid: number): boolean {
   try {
-    process.kill(pid, 0);
+    signalProcess(pid, 0);
     return true;
   } catch {
     return false;
@@ -175,7 +178,7 @@ await new Promise(() => undefined);`,
     } finally {
       parent.kill("SIGKILL");
       if (fixturePid !== undefined && alive(fixturePid))
-        process.kill(fixturePid, "SIGKILL");
+        signalProcess(fixturePid, "SIGKILL");
       if (groupId !== undefined && alive(groupId))
         signalProcessGroup(groupId, "SIGKILL");
       await rm(area, { recursive: true, force: true });
@@ -210,7 +213,7 @@ test.skipIf(process.platform !== "linux")(
       expect(alive(moved)).toBe(false);
     } finally {
       owner.child.kill("SIGKILL");
-      if (moved > 1 && alive(moved)) process.kill(moved, "SIGKILL");
+      if (moved > 1 && alive(moved)) signalProcess(moved, "SIGKILL");
       if (alive(owner.groupId)) signalProcessGroup(owner.groupId, "SIGKILL");
       await rm(owner.area, { recursive: true, force: true });
       await rm(area, { recursive: true, force: true });

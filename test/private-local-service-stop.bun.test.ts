@@ -1,4 +1,7 @@
-import { signalProcessGroup } from "../../../tooling/proof-runner/process-group.mjs";
+import {
+  captureSignalForSpy,
+  signalProcessGroup,
+} from "../../../tooling/proof-runner/process-group.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,7 +36,7 @@ const groupRecord = z.looseObject({ groupId: z.number().int() });
 
 function groupAlive(groupId: number): boolean {
   try {
-    process.kill(-groupId, 0);
+    signalProcessGroup(groupId, 0);
     return true;
   } catch {
     return false;
@@ -249,11 +252,11 @@ describe("fungi stop", () => {
 
   it("names another user's service process and how to stop it instead of a raw EPERM", async () => {
     const service = await serviceOwningASession("drain");
-    const kill = process.kill.bind(process);
+    const forward = captureSignalForSpy();
     const signals = spyOn(process, "kill").mockImplementation((pid, signal) => {
       if (pid === service.child.pid && signal === "SIGTERM")
         throw Object.assign(new Error("permission denied"), { code: "EPERM" });
-      return kill(pid, signal);
+      return forward(pid, signal);
     });
     try {
       await assert.rejects(service.manager.stop(), {

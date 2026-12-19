@@ -1,3 +1,4 @@
+import { signalProcess } from "./signal-process-group.js";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -9,7 +10,7 @@ const execFileAsync = promisify(execFile);
 /** Signal 0 checks existence, not identity; EPERM is still a live process. */
 function processIsGone(pid: number): boolean {
   try {
-    process.kill(pid, 0);
+    signalProcess(pid, 0);
     return false;
   } catch (cause) {
     if (cause instanceof Error && "code" in cause) {

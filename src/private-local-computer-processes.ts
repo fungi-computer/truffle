@@ -200,7 +200,7 @@ function signalGroup(groupId: number, signal: NodeJS.Signals) {
 
 function groupAlive(groupId: number) {
   try {
-    process.kill(-groupId, 0);
+    signalProcessGroup(groupId, 0);
     return true;
   } catch (cause) {
     if (cause instanceof Error && "code" in cause) {

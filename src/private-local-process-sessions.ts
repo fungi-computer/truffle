@@ -1,8 +1,13 @@
 import {
+  signalSessionProcesses,
+  signalSessionProcessesNow,
+} from "./signal-process-group.js";
+import { z } from "zod";
+import {
   capturePrivateLocalConfigRoot,
   type PrivateLocalConfigRoot,
 } from "./private-local-config-root.js";
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createLocalFailureLogger } from "./log-event.js";
 
@@ -19,11 +24,7 @@ const execFileAsync = promisify(execFile);
  * host without them still has the group signal, so a missing tool is logged and
  * reads as "nothing matched", never a failed Stop.
  */
-function checked(sessionId: number): string {
-  if (!Number.isSafeInteger(sessionId) || sessionId <= 1)
-    throw new Error("Refusing to signal an unsafe session id");
-  return String(sessionId);
-}
+const sessionPid = z.int32().gt(1);
 
 function hasCode(cause: unknown, code: number | string): boolean {
   return cause instanceof Error && "code" in cause && cause.code === code;
@@ -45,9 +46,7 @@ export async function signalSession(
   configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<boolean> {
   try {
-    await execFileAsync("pkill", [`-${signal}`, "-s", checked(sessionId)], {
-      timeout: 5_000,
-    });
+    await signalSessionProcesses(sessionId, signal);
     return true;
   } catch (cause) {
     if (hasCode(cause, 1)) return false;
@@ -62,9 +61,7 @@ export function signalSessionNow(
   signal: "TERM" | "KILL",
   configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): boolean {
-  const result = spawnSync("pkill", [`-${signal}`, "-s", checked(sessionId)], {
-    timeout: 5_000,
-  });
+  const result = signalSessionProcessesNow(sessionId, signal);
   if (result.error !== undefined) {
     if (hasCode(result.error, "ENOENT"))
       return missingTool("pkill", configRoot);
@@ -79,7 +76,7 @@ export async function sessionAlive(
   configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<boolean> {
   try {
-    await execFileAsync("pgrep", ["-s", checked(sessionId)], {
+    await execFileAsync("pgrep", ["-s", String(sessionPid.parse(sessionId))], {
       timeout: 5_000,
     });
     return true;

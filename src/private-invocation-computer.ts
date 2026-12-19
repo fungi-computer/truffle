@@ -387,7 +387,7 @@ function errnoCode(error: Error): string | undefined {
 function groupState(groupId: number) {
   return Effect.sync((): ProcessGroupState => {
     try {
-      process.kill(-groupId, 0);
+      signalProcessGroup(groupId, 0);
       return "running";
     } catch (error) {
       if (!(error instanceof Error)) throw error;

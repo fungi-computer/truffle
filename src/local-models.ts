@@ -1,3 +1,4 @@
+import { modelOrder, providerOrder } from "@fungi.computer/shiitake/model-list";
 import {
   createModels,
   getSupportedThinkingLevels,
@@ -256,23 +257,22 @@ export async function listPrivateModels(
   return Object.freeze(
     models
       .getProviders()
+      .slice()
+      .sort(providerOrder(new Set()))
       .flatMap((provider) =>
-        models.getModels(provider.id).map((model) => ({
-          providerId: provider.id,
-          providerName: provider.name,
-          id: model.id,
-          name: model.name,
-          reasoning: getSupportedThinkingLevels(model).filter(
-            (level): level is ThinkingLevel => level !== "off",
-          ),
-        })),
-      )
-      .sort(
-        (left, right) =>
-          left.providerName.localeCompare(right.providerName) ||
-          left.name.localeCompare(right.name) ||
-          left.providerId.localeCompare(right.providerId) ||
-          left.id.localeCompare(right.id),
+        models
+          .getModels(provider.id)
+          .slice()
+          .sort(modelOrder(provider.id))
+          .map((model) => ({
+            providerId: provider.id,
+            providerName: provider.name,
+            id: model.id,
+            name: model.name,
+            reasoning: getSupportedThinkingLevels(model).filter(
+              (level): level is ThinkingLevel => level !== "off",
+            ),
+          })),
       )
       .map((choice) =>
         Object.freeze({

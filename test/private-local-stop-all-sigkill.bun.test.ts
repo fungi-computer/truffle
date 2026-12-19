@@ -60,7 +60,7 @@ test("a SIGKILL in the middle of Stop all leaves the stopped Agents stopped and 
   }
   const directory = await serviceDirectory(join(home, "service"));
   const env = { ...process.env, HOME: home };
-  const first = spawn(["bun", service, directory, "kill"], {
+  const first = spawn(["bun", service, directory, "crash"], {
     env,
     stdout: "ignore",
     stderr: "ignore",
