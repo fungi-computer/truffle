@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PhotonImage } from "@cf-wasm/photon/node";
 import type { InvocationContext } from "@fungi.computer/mycelium";
 import {
@@ -121,6 +122,30 @@ async function direct(
 }
 
 describe("private invocation Files port", () => {
+  it("distinguishes a missing file from a deleted live root", async () => {
+    const root = await mkdtemp(
+      fileURLToPath(
+        new URL("../../../.botanical/deleted-files-", import.meta.url),
+      ),
+    );
+    temporaryDirectories.push(root);
+    const port = await createPrivateInvocationFilesPort(root);
+    await expect(
+      port.read({ path: "missing", offset: 0, limit: 128 }, invocation()),
+    ).rejects.toMatchObject({ name: "FilesPathError" });
+    await rm(root, { recursive: true });
+    for (const operation of [
+      () => port.read({ path: "missing", offset: 0, limit: 128 }, invocation()),
+      () => listIn(port, { path: "." }, invocation()),
+      () => globIn(port, { path: ".", pattern: "*" }, invocation()),
+      () => grepIn(port, { path: ".", pattern: "needle" }, invocation()),
+    ]) {
+      await expect(operation()).rejects.toThrow(
+        `This conversation's folder was deleted: ${root}.`,
+      );
+    }
+  });
+
   it("confines direct read-only calls to the captured root and pages or caps results", async () => {
     const root = await temporaryDirectory("direct-files");
     const outside = await temporaryDirectory("direct-outside");

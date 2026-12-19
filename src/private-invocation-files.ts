@@ -1,3 +1,4 @@
+import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
 import { constants, type Dir, type Dirent, type Stats } from "node:fs";
 import {
   lstat,
@@ -127,11 +128,15 @@ function missingPath(cause: unknown): boolean {
 async function existingRealpath(
   candidate: string,
   requested: string,
+  root?: string,
 ): Promise<string> {
   try {
     return await realpath(candidate);
   } catch (cause) {
-    if (missingPath(cause)) throw new FilesPathError("not-found", requested);
+    if (missingPath(cause)) {
+      if (root !== undefined) await assertLocalWorkingFolder(root);
+      throw new FilesPathError("not-found", requested);
+    }
     throw cause;
   }
 }
@@ -526,7 +531,11 @@ class InvocationRoot {
       ? resolve(requested)
       : resolve(this.canonicalPath, requested);
     this.assertContained(candidate, requested);
-    const resolvedPath = await existingRealpath(candidate, requested);
+    const resolvedPath = await existingRealpath(
+      candidate,
+      requested,
+      this.canonicalPath,
+    );
     this.assertContained(resolvedPath, requested);
     // A hidden record is absent to the Agent, exactly as the child's mask shows it.
     if (this.hides(candidate) || this.hides(resolvedPath))
@@ -540,7 +549,11 @@ class InvocationRoot {
     context: InvocationContext,
   ): Promise<string> {
     checkCancellation(context);
-    const resolvedPath = await existingRealpath(candidate, requested);
+    const resolvedPath = await existingRealpath(
+      candidate,
+      requested,
+      this.canonicalPath,
+    );
     this.assertContained(resolvedPath, requested);
     return resolvedPath;
   }
@@ -1103,6 +1116,7 @@ export async function createPrivateInvocationFilesPort(
         checkCancellation(context);
         if (mode() === "read-only")
           throw new ReadOnlyFilesRefusal(root.canonicalPath);
+        await assertLocalWorkingFolder(root.canonicalPath);
         return patch(input, context);
       }),
   });

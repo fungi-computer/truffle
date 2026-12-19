@@ -24,11 +24,10 @@ import {
 import { FilesEditError } from "@fungi.computer/knapsack";
 // Share Oyster's Wrangler Miniflare pin, including its prerelease versions,
 // so a trial fetches one matching Workerd binary instead of another release.
-import {
-  convertV4MiniflareOptions,
+import type {
   Miniflare,
   Response as MiniflareResponse,
-  type V4FetchHandler,
+  V4FetchHandler,
 } from "miniflare";
 import { z } from "zod";
 import {
@@ -36,6 +35,22 @@ import {
   sandboxWireFailure,
 } from "@fungi.computer/mycelium/sandbox-wire";
 import { FilesPathError } from "./private-invocation-files.js";
+import { LocalFolderDeleted } from "./private-local-working-folder.js";
+
+// Miniflare reads process.cwd() while it loads, so a launch from a deleted
+// folder would crash with its stack before Spore could name the cause. Load it
+// only when an invocation first needs it.
+type MiniflareModule = typeof import("miniflare");
+let loadedMiniflare: MiniflareModule | undefined;
+async function loadMiniflare(): Promise<MiniflareModule> {
+  loadedMiniflare ??= await import("miniflare");
+  return loadedMiniflare;
+}
+function miniflareModule(): MiniflareModule {
+  if (loadedMiniflare === undefined)
+    throw new Error("Miniflare is used before it is loaded");
+  return loadedMiniflare;
+}
 
 const jsonValueSchema = z.json();
 const bindingCallSchema = z.strictObject({
@@ -73,10 +88,16 @@ type InvocationCallbacks = Readonly<{
   failures: ReadonlyMap<string, SandboxFailure>;
 }>;
 
-// Files owns admission of its diagnostics; the shared boundary alone decodes rejections.
-const filesDiagnosticSchema = z
-  .union([z.instanceof(FilesPathError), z.instanceof(FilesEditError)])
-  .transform((error) => ({ kind: "Files" as const, message: error.message }));
+// Local admits its folder and Files diagnostics; the shared boundary decodes rejections.
+const localDiagnosticSchema = z.union([
+  z.instanceof(LocalFolderDeleted).transform((error) => ({
+    kind: "Unavailable" as const,
+    message: error.message,
+  })),
+  z
+    .union([z.instanceof(FilesPathError), z.instanceof(FilesEditError)])
+    .transform((error) => ({ kind: "Files" as const, message: error.message })),
+]);
 
 function operationTokens(path: string): string[] {
   return path
@@ -159,7 +180,7 @@ function jsonResponse(
   value: z.output<typeof bindingResponseSchema>,
   status = 200,
 ) {
-  return new MiniflareResponse(
+  return new (miniflareModule().Response)(
     JSON.stringify(bindingResponseSchema.parse(value)),
     {
       status,
@@ -207,7 +228,7 @@ async function invokeBinding(
       cause,
       call.namespace,
       call.operation,
-      filesDiagnosticSchema,
+      localDiagnosticSchema,
     );
     const ref = nanoid();
     if (failures.size === 128)
@@ -280,6 +301,7 @@ function createInvocationMiniflare(
   serviceBinding: V4FetchHandler,
   secret: string,
 ): Miniflare {
+  const { Miniflare, convertV4MiniflareOptions } = miniflareModule();
   return new Miniflare(
     convertV4MiniflareOptions({
       modules: [
@@ -331,7 +353,7 @@ async function dispatchInvocation(
         },
         (incoming) => {
           resolve(
-            new MiniflareResponse(incoming, {
+            new (miniflareModule().Response)(incoming, {
               status: incoming.statusCode ?? 500,
             }),
           );
@@ -429,6 +451,7 @@ async function executeInvocation(
   const secret = randomBytes(32).toString("base64url");
   let miniflare: Miniflare;
   try {
+    await loadMiniflare();
     miniflare = createInvocationMiniflare(bundle, callbacks.fetch, secret);
   } catch (rawCause) {
     throw new SandboxCrashed({ rawCause });

@@ -22,7 +22,7 @@ import {
 } from "node:child_process";
 import { once } from "node:events";
 import { promisify } from "node:util";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { zstdDecompressSync } from "node:zlib";
 import {
   createModels,
@@ -362,6 +362,47 @@ function expectSidecarLocked(path: string) {
 }
 
 describe("private local RuntimeHost", () => {
+  it("a deleted live folder refuses a turn with a recovery notice and keeps the conversation readable", async () => {
+    const parent = await mkdtemp(
+      fileURLToPath(
+        new URL("../../../.botanical/deleted-live-folder-", import.meta.url),
+      ),
+    );
+    temporaryDirectories.push(parent);
+    const root = join(parent, "cwd");
+    await mkdir(root);
+    const host = await openPrivateLocalRuntimeHost({
+      invocationRoot: parent,
+      folder: "cwd",
+    });
+    const databasePath = host.databasePath;
+    try {
+      await rm(root, { recursive: true });
+      const message = `This conversation's folder was deleted: ${root}. Your conversation is saved; open fungi in an existing folder to continue.`;
+      await expect(host.session.send("continue")).rejects.toMatchObject({
+        name: "LocalFolderDeleted",
+        boundary: "runtime",
+        cause: "unavailable",
+        message,
+      });
+      await expect(
+        host.session.command({
+          type: "prompt",
+          delivery: "followUp",
+          requestId: "deleted-folder-turn",
+          text: "continue",
+        }),
+      ).rejects.toThrow(message);
+      await expect(host.session.read()).resolves.toMatchObject({
+        messages: [],
+      });
+      await expect(host.session.abort()).resolves.toBeUndefined();
+      expect((await stat(databasePath)).isFile()).toBe(true);
+    } finally {
+      await host.close();
+    }
+  });
+
   it("refuses a runnable model when no local provider is signed in", async () => {
     const root = await temporaryDirectory("new-agent-model-default");
     const models = await openPrivateModels(join(root, "credentials.json"));

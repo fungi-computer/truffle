@@ -145,7 +145,9 @@ export type PrivateLocalSessionChoice = Readonly<{
 }>;
 
 export type PrivateLocalSessionProblem = Readonly<{
-  kind: "corrupt" | "in_use" | "unreadable";
+  kind: "corrupt" | "in_use" | "unreadable" | "folder_gone";
+  /** For `folder_gone`: the Agent's project-relative folder that was deleted. */
+  folder?: string | undefined;
 }>;
 
 /** One saved Agent store in the folder, whether or not it has conversations yet. */

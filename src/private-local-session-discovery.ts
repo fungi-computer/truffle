@@ -61,11 +61,13 @@ function compareSummaries(left: LocalSummary, right: LocalSummary): number {
 }
 
 class LocalSessionDiscoveryError extends Error {
+  readonly folder: string | undefined;
   constructor(
     readonly kind: PrivateLocalSessionProblem["kind"],
-    options?: ErrorOptions,
+    options?: ErrorOptions & { folder?: string },
   ) {
     super("Local session store could not be read", options);
+    this.folder = options?.folder;
   }
 }
 
@@ -77,10 +79,23 @@ function sqliteProblemKind(
   return "unreadable";
 }
 
-function problemKind(cause: unknown): PrivateLocalSessionProblem["kind"] {
-  return cause instanceof LocalSessionDiscoveryError
-    ? cause.kind
-    : sqliteProblemKind(privateSqliteFailureCode(cause));
+function problemOf(cause: unknown): PrivateLocalSessionProblem {
+  if (cause instanceof LocalSessionDiscoveryError)
+    return cause.folder === undefined
+      ? { kind: cause.kind }
+      : { kind: cause.kind, folder: cause.folder };
+  return { kind: sqliteProblemKind(privateSqliteFailureCode(cause)) };
+}
+
+/** An Agent whose own folder was deleted keeps its store but cannot open. */
+function checkedAgentFolder(root: string, folder: string) {
+  try {
+    return resolveAgentFolder(root, folder);
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      throw new LocalSessionDiscoveryError("folder_gone", { cause, folder });
+    throw cause;
+  }
 }
 
 async function immediateStoreCandidates(root: string, relative: string) {
@@ -389,7 +404,7 @@ export async function readPrivateLocalSessionDiscovery(
       let unreadable: string | undefined;
       try {
         profile = readPrivateLocalAgentProfile(path);
-        resolveAgentFolder(root, profile.folder);
+        checkedAgentFolder(root, profile.folder);
         profiles.set(agentId, profile);
       } catch (cause) {
         // Listing and opening retain the same reason without moving the store.
@@ -412,7 +427,7 @@ export async function readPrivateLocalSessionDiscovery(
         updatedAt: conversations[0]?.updatedAt,
       });
     } catch (cause) {
-      problems.push({ kind: problemKind(cause) });
+      problems.push(problemOf(cause));
       agents.push({ agentId, databasePath: path, sessionCount: 0 });
     }
   }

@@ -18,6 +18,7 @@ import {
 import { channel } from "node:diagnostics_channel";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import process from "node:process";
 import { promisify } from "node:util";
@@ -80,6 +81,20 @@ async function temporaryDirectory(label: string) {
   temporaryDirectories.push(directory);
   return directory;
 }
+
+it("a command in a deleted live root returns the folder recovery refusal", async () => {
+  const root = await mkdtemp(
+    fileURLToPath(
+      new URL("../../../.botanical/deleted-exec-", import.meta.url),
+    ),
+  );
+  temporaryDirectories.push(root);
+  const computer = await createPrivateInvocationComputer(root);
+  await rm(root, { recursive: true });
+  await expect(
+    computer.call("exec", { command: "true" }, invocation()),
+  ).rejects.toThrow(`This conversation's folder was deleted: ${root}.`);
+});
 
 it("exec streams stdout and stderr before exit without changing its terminal result", async () => {
   const root = await temporaryDirectory("live-output");

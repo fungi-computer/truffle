@@ -1,3 +1,4 @@
+import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
 import { signalProcessGroup } from "./signal-process-group.js";
 import { realpath } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
@@ -363,6 +364,7 @@ function assertContained(root: string, candidate: string, requested: string) {
 }
 
 async function resolveCwd(root: string, requested: string | undefined) {
+  await assertLocalWorkingFolder(root);
   const candidate = resolve(requested ?? root);
   assertContained(root, candidate, requested ?? root);
   const canonical = await realpath(candidate);

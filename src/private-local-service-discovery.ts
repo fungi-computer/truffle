@@ -163,7 +163,10 @@ export const sessionDiscoverySchema = z.strictObject({
     }),
   ),
   problems: z.array(
-    z.strictObject({ kind: z.enum(["corrupt", "in_use", "unreadable"]) }),
+    z.strictObject({
+      kind: z.enum(["corrupt", "in_use", "unreadable", "folder_gone"]),
+      folder: z.string().optional(),
+    }),
   ),
 });
 export const modelChoicesSchema = z.array(

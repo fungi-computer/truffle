@@ -1,3 +1,4 @@
+import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
 import type { OutstandingDelegation } from "@fungi.computer/shiitake/fleet";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -92,6 +93,17 @@ import {
   ShiitakeError,
   type SessionAgent,
   type Session,
+  type SessionCommand,
+  type PromptCommand,
+  type CompactCommand,
+  type CancelCommand,
+  type AbortCommand,
+  type BranchCommand,
+  type OperatorCommand,
+  type TitleCommand,
+  type ForkCommand,
+  type CancelResult,
+  type ForkedSession,
 } from "@fungi.computer/session-wire";
 import { openPrivateModels } from "./local-models.js";
 import {
@@ -2451,8 +2463,31 @@ export async function openPrivateLocalRuntimeHost(
         sessionOwner.withMeta(undefined, inputSource).session(sessionId),
         attachment,
       );
+      function command(
+        input: PromptCommand | CompactCommand,
+      ): Promise<Accepted>;
+      function command(input: CancelCommand): Promise<CancelResult>;
+      function command(
+        input: AbortCommand | BranchCommand | OperatorCommand | TitleCommand,
+      ): Promise<undefined>;
+      function command(input: ForkCommand): Promise<ForkedSession>;
+      function command(
+        input: SessionCommand,
+      ): Promise<Accepted | CancelResult | ForkedSession | undefined>;
+      async function command(
+        input: SessionCommand,
+      ): Promise<Accepted | CancelResult | ForkedSession | undefined> {
+        if (input.type === "prompt" || input.type === "compact")
+          await assertLocalWorkingFolder(selectedFolder.absolute);
+        return session.command(input);
+      }
       return {
         ...session,
+        command,
+        send: async (text, options) => {
+          await assertLocalWorkingFolder(selectedFolder.absolute);
+          return session.send(text, options);
+        },
         modelPreference: {
           read: async () =>
             (await session.modelPreference.read()) ?? readAgentModel(),
@@ -2492,6 +2527,7 @@ export async function openPrivateLocalRuntimeHost(
           .run(archived ? 1 : 0);
       },
       assertModelReady: async (sessionId, signal) => {
+        await assertLocalWorkingFolder(selectedFolder.absolute);
         const preference = await sessionOwner
           .session(sessionId)
           .modelPreference.read();

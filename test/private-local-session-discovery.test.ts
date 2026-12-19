@@ -164,6 +164,30 @@ describe("private local session discovery", () => {
     await expect(readFile(current)).resolves.toBeInstanceOf(Buffer);
   });
 
+  it("reports an Agent whose own folder was deleted, naming the folder, over the service wire", async () => {
+    const folder = await root();
+    const store = join(folder, ".fungi", "agents", "gone");
+    await mkdir(store, { recursive: true });
+    createDatabase(
+      join(store, "agent.sqlite"),
+      "work in the deleted folder",
+      5,
+    );
+    const database = new DatabaseSync(join(store, "agent.sqlite"));
+    database.exec("UPDATE private_local_identity SET folder = 'deleted/sub'");
+    database.close();
+
+    const discovered = await readPrivateLocalSessionDiscovery(folder);
+    expect(discovered.problems).toEqual([
+      { kind: "folder_gone", folder: "deleted/sub" },
+    ]);
+    expect(discovered.sessions).toEqual([]);
+    expect(
+      sessionDiscoverySchema.parse(JSON.parse(JSON.stringify(discovered)))
+        .problems,
+    ).toEqual([{ kind: "folder_gone", folder: "deleted/sub" }]);
+  });
+
   it("shows a store written before the current schema as unreadable instead of hiding it", async () => {
     const folder = await root();
     const store = join(folder, ".fungi", "agents", "old");
