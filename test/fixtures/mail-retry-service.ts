@@ -1,7 +1,7 @@
 // A real service and workerd sandbox, with only reply transport refused during
 // the first process. The restarted process has the ordinary working transport.
 import { mock, spyOn } from "bun:test";
-import { createModels } from "@earendil-works/pi-ai";
+import { createModels, type TranscriptContext } from "@earendil-works/pi-ai";
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -105,12 +105,16 @@ parent.setResponses(
         ),
         fauxAssistantMessage("Delegated; waiting"),
       ]
-    : [
-        () => {
+    : // A turn the first process left unfinished may resume after the restart
+      // and call the parent model without the reply. Only a turn whose input
+      // carries the child's delivered result proves the retry was delivered.
+      Array.from({ length: 4 }, () => (context: TranscriptContext) => {
+        if (JSON.stringify(context.messages).includes("Child result")) {
           process.send?.("reply-received");
           return fauxAssistantMessage("Reply received");
-        },
-      ],
+        }
+        return fauxAssistantMessage("Resumed without the reply");
+      }),
 );
 child.setResponses([fauxAssistantMessage("Child result")]);
 models.setProvider(parent.provider);
