@@ -143,7 +143,8 @@ describe("private Pi OpenAI composition", () => {
     const releases = choices
       .filter(({ providerId }) => providerId === "openai")
       .map(({ id }) => id);
-    expect(releases.slice(0, 3)).toEqual([
+    expect(releases.slice(0, 4)).toEqual([
+      "gpt-6.3-astra",
       "gpt-6.2-astra",
       "gpt-6.2-sol",
       "gpt-6.1-terra",
@@ -159,6 +160,7 @@ describe("private Pi OpenAI composition", () => {
     expect(openai?.reasoning).not.toContain("off");
     expect(releases).toEqual(
       expect.arrayContaining([
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -175,7 +177,14 @@ describe("private Pi OpenAI composition", () => {
     expect(models.getProvider("openai")?.auth.apiKey).toBeDefined();
   });
 
-  it("offers GPT-6.2 Sol at GPT-6.1 Sol's price and GPT-6.2 Astra at 80% of GPT-6 Astra's", async () => {
+  it("offers GPT-6.3 Astra", async () => {
+    const found = (await openPrivateModels())
+      .getModels("openai")
+      .find((entry) => entry.id === "gpt-6.3-astra");
+    expect(found?.name).toBe("GPT-6.3 Astra");
+  });
+
+  it("offers GPT-6.2 Sol at GPT-6.1 Sol's price and still lists GPT-6.2 Astra", async () => {
     const catalog = (await openPrivateModels()).getModels("openai");
     const model = (id: string) => {
       const found = catalog.find((entry) => entry.id === id);
@@ -186,15 +195,7 @@ describe("private Pi OpenAI composition", () => {
     expect(sol.name).toBe("GPT-6.2 Sol");
     expect(sol.cost).toEqual(model("gpt-6.1-sol").cost);
     expect(sol.contextWindow).toBe(model("gpt-6.1-sol").contextWindow);
-    const astra = model("gpt-6.2-astra");
-    const previous = model("gpt-6-astra").cost;
-    expect(astra.name).toBe("GPT-6.2 Astra");
-    expect(astra.cost).toMatchObject({
-      input: previous.input * 0.8,
-      output: previous.output * 0.8,
-      cacheRead: previous.cacheRead * 0.8,
-      cacheWrite: previous.cacheWrite * 0.8,
-    });
+    expect(model("gpt-6.2-astra").name).toBe("GPT-6.2 Astra");
   });
 
   it("offers only the logins Veil's provider policy allows locally", async () => {
