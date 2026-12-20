@@ -1,5 +1,16 @@
 # @fungi.computer/truffle
 
+## 0.25.13
+
+### Patch Changes
+
+- Changes since 0.25.12:
+
+  - fix(tui): keep committed update admissions sealed
+  - fix(tui): guard implicit home upgrades with global idleness
+  - fix(tui): wait for every Session before update handoff
+  - fix(tui): make Session status probes read-only
+
 ## 0.25.12
 
 ### Patch Changes

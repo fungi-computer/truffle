@@ -174,6 +174,8 @@ export type PrivateLocalSessionDiscovery = Readonly<{
 /** Local process management stays outside the shared Session HTTP contract. */
 export type PrivateLocalServiceManager = Readonly<{
   /** Explicit private person-only capability; never provided by a mesh/App grant. */
+  /** Refuses unreadable services; checks every hosted Agent, not one window. */
+  prepareUpdate: () => Promise<Readonly<{ kind: "idle" | "busy" }>>;
   schedules: (invocationRoot: string) => PrivateLocalScheduleCapability;
   reload: (invocationRoot: string) => Promise<string>;
   /** Throws `LocalServiceUpdated` when a live service speaks another protocol. */
@@ -219,7 +221,7 @@ export type PrivateLocalServiceManager = Readonly<{
       "clientPath" | "uiAttachmentLifetime"
     >,
     options?: PrivateLocalServiceRequestOptions &
-      Readonly<{ limit?: number | undefined }>,
+      Readonly<{ limit?: number | undefined; replaceRunning?: boolean }>,
   ) => Promise<PrivateLocalSessionInspection>;
   auth: (
     request: PrivateLocalAuthRequest,
@@ -231,7 +233,11 @@ export type PrivateLocalServiceManager = Readonly<{
   /**
    * SIGTERM, then SIGKILL after five seconds; the record and owner lock are
    * cleared either way. An expected identity avoids stopping a replacement
-   * started by another client.
+   * started by another client. Implicit upgrades set whenIdle to reserve global
+   * idleness before signalling; an explicit operator stop may interrupt work.
    */
-  stop: (expectedServiceId?: string) => Promise<PrivateLocalServiceStopResult>;
+  stop: (
+    expectedServiceId?: string,
+    request?: { whenIdle?: boolean },
+  ) => Promise<PrivateLocalServiceStopResult>;
 }>;

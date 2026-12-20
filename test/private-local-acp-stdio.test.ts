@@ -41,6 +41,7 @@ it("advertises terminal login and lists project Sessions through Local discovery
   const agent = createPrivateLocalAcpAgent({
     invocationRoot: "/workspace",
     manager: {
+      prepareUpdate: unused,
       schedules: () => {
         throw new Error("Unexpected schedule capability");
       },

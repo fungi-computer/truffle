@@ -524,6 +524,12 @@ export async function runPrivateLocalService(
             diagnostics: diagnostics.getStatus(),
           }),
     );
+    app.get(`${prefix}/update-readiness`, async (context) =>
+      context.json(await owners.prepareUpdate(false)),
+    );
+    app.post(`${prefix}/prepare-update`, async (context) =>
+      context.json(await owners.prepareUpdate(true)),
+    );
     app.get(`${prefix}/models`, async (context) =>
       context.json(await listModels(root.credentialPath, { configRoot: root })),
     );

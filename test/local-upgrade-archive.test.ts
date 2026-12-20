@@ -183,7 +183,8 @@ it("resumes an interrupted activation archive under its original slug after the 
       home,
       newsPath,
       spore: "0.3.1",
-      stopService: async () => {
+      stopService: async (_expectedId, request) => {
+        expect(request).toEqual({ whenIdle: true });
         expect(
           JSON.parse(
             await readFile(join(root, ".upgrade-in-progress.json"), "utf8"),

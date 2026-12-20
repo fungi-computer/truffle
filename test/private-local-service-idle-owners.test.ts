@@ -929,3 +929,25 @@ it("the real idle check reports a running and a queued Watchdog job as work", as
     vi.unstubAllEnvs();
   }
 });
+
+it("keeps admissions sealed while a committed update handoff is delayed", async () => {
+  vi.useFakeTimers();
+  const fixture = await project(1);
+  const selection = {
+    invocationRoot: fixture.root,
+    databasePath: fixture.paths[0],
+    sessionId: "main",
+  };
+  try {
+    const selected = await fixture.owners.select(selection);
+    selected.release();
+    expect(await fixture.owners.prepareUpdate(true)).toEqual({ kind: "idle" });
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(fixture.owners.select(selection)).rejects.toThrow(
+      "Local service is stopping",
+    );
+  } finally {
+    await fixture.owners.close();
+    vi.useRealTimers();
+  }
+});

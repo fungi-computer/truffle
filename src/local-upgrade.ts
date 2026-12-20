@@ -24,7 +24,7 @@ import {
   LocalServiceUpdated,
 } from "./private-local-service.js";
 import { readInstalledLocalClientBuildId } from "./private-local-client-version.js";
-import type { PrivateLocalServiceStopResult } from "./private-local-service-contract.js";
+import type { PrivateLocalServiceManager } from "./private-local-service-contract.js";
 import {
   LocalStoreSchemaError,
   probePrivateLocalAgentStoreEntries,
@@ -176,9 +176,7 @@ export type LocalUpgradeOptions = Readonly<{
   newsPath: string;
   spore: string;
   /** Tests may supply the same bounded stop contract as the real manager. */
-  stopService?: (
-    expectedServiceId?: string,
-  ) => Promise<PrivateLocalServiceStopResult>;
+  stopService?: PrivateLocalServiceManager["stop"];
   /** Override only for an isolated proof of the installed-client identity. */
   installedClientBuildId?: () => Promise<string | undefined>;
 }>;
@@ -495,7 +493,7 @@ export async function upgradeLocalHome(
       const stop =
         options.stopService ??
         createPrivateLocalServiceManager({ home, directory }).stop;
-      const stopped = await stop(expectedId);
+      const stopped = await stop(expectedId, { whenIdle: true });
       if (stopped.kind === "replaced")
         throw new Error(
           `The Fungi service in ${directory} changed during upgrade; retry before archiving`,

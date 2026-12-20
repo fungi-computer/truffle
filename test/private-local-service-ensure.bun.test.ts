@@ -349,18 +349,17 @@ describe("every client start ensures a service of its own build", () => {
     expect(await clients[1]?.status()).toEqual(first);
   }, 30_000);
 
-  it("replaces a service of another protocol on start", async () => {
+  it("leaves another protocol running when its global idleness cannot be verified", async () => {
     const other = await startOtherService(otherProtocolService);
     expect(other.registration.kind).toBe("other-protocol");
-    const started = await createPrivateLocalServiceManager({
-      directory,
-    }).start();
-    expect(started).toMatchObject({
-      protocol: privateLocalServiceProtocol,
-      version: clientVersion,
-    });
-    await other.child.exited;
-    expect(other.child.exitCode).toBe(0);
+    await assert.rejects(
+      createPrivateLocalServiceManager({ directory }).start(),
+      /service was updated/u,
+    );
+    expect(other.child.exitCode).toBeNull();
+    expect((await readServiceRegistration(directory))?.kind).toBe(
+      "other-protocol",
+    );
   }, 30_000);
 });
 

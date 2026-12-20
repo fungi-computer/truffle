@@ -306,6 +306,32 @@ export function createPrivateLocalServiceManager(
     const probe = await readLiveServiceStatus(registration.record, timeoutMs);
     return probe.kind === "running" ? probe.service : undefined;
   }
+  async function updateReadiness(service: LiveServiceStatus, reserve: boolean) {
+    const response = await fetch(
+      `${service.baseUrl}/service/${service.serviceId}/${reserve ? "prepare-update" : "update-readiness"}`,
+      {
+        method: reserve ? "POST" : "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!response.ok)
+      throw new Error(
+        "This service cannot confirm that every Session is idle. Leave it running until its turns finish, then stop it explicitly before updating.",
+      );
+    return z
+      .object({ kind: z.enum(["idle", "busy"]) })
+      .parse(await response.json());
+  }
+  async function prepareUpdate() {
+    const service = await status();
+    if (service !== undefined) return updateReadiness(service, false);
+    if (await serviceOwnerIsLive(selectedDirectory))
+      throw new Error(
+        "The running service did not answer the update check. No process was stopped.",
+      );
+    return { kind: "idle" as const };
+  }
   /**
    * A loaded machine can delay a live service past the short handshake. Its
    * lease proves it is alive, so wait for it outside the startup lock instead
@@ -343,6 +369,7 @@ export function createPrivateLocalServiceManager(
   async function stopUnderLock(
     directory: string,
     expectedServiceId?: string,
+    whenIdle = false,
   ): Promise<PrivateLocalServiceStopResult> {
     const registration = await readServiceRegistration(directory);
     if (registration === undefined)
@@ -374,6 +401,17 @@ export function createPrivateLocalServiceManager(
       throw new Error(
         `The Fungi lease owner in ${directory} does not match service.json; retry after the owner registers itself. No process was signalled.`,
       );
+    if (whenIdle) {
+      if (registration.kind !== "current") throw new LocalServiceUpdated();
+      const probe = await readLiveServiceStatus(registration.record);
+      if (
+        probe.kind !== "running" ||
+        (await updateReadiness(probe.service, true)).kind === "busy"
+      )
+        throw new Error(
+          "Fungi is updating… Another Session is busy; the service was left running.",
+        );
+    }
     const outcome = await terminatePrivateLocalService(directory, owner);
     // A SIGKILLed service never ran its owner drain; end its command groups.
     const endedCommands = await reapOrphanedProcessGroups(
@@ -446,7 +484,8 @@ export function createPrivateLocalServiceManager(
       expectedVersion !== (await readInstalledLocalClientBuildId())
     )
       throw new LocalServiceUpdated();
-    await stopUnderLock(directory);
+    // Reserve idleness under the startup lock before replacing any owner.
+    await stopUnderLock(directory, undefined, true);
     return undefined;
   }
   async function startUnderLock(
@@ -824,6 +863,7 @@ export function createPrivateLocalServiceManager(
     schedules: (invocationRoot) =>
       createPrivateLocalScheduleCapability(invocationRoot, start),
     status,
+    prepareUpdate,
     start,
     createSession: (creation, request) =>
       openConnection("sessions", creation, request),
@@ -899,7 +939,11 @@ export function createPrivateLocalServiceManager(
     },
     async inspect(selection, request = {}) {
       request.signal?.throwIfAborted();
-      const service = await start(request);
+      const service =
+        request.replaceRunning === false
+          ? await status()
+          : await start(request);
+      if (service === undefined) throw new LocalServiceUnavailable();
       const input = sessionInspectionSchema.parse({
         ...selection,
         limit: request.limit ?? 100,
@@ -1006,11 +1050,15 @@ export function createPrivateLocalServiceManager(
         );
       return result.message;
     },
-    async stop(expectedServiceId) {
+    async stop(expectedServiceId, request) {
       const directory = await serviceDirectory(selectedDirectory);
       const release = await acquireServiceLock(directory, "startup");
       try {
-        return await stopUnderLock(directory, expectedServiceId);
+        return await stopUnderLock(
+          directory,
+          expectedServiceId,
+          request?.whenIdle === true,
+        );
       } finally {
         await release();
       }

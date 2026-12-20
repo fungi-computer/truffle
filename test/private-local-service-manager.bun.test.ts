@@ -856,7 +856,15 @@ it.each([false, true])(
       expect(ready.version).toBe(version);
       expect(ready.serviceId).toBe(serviceId);
       expect(await readServiceRecord(directory)).toEqual(record);
-      expect(writes).toEqual([]);
+      await assert.rejects(
+        manager.inspect(
+          { invocationRoot: home, sessionId: "saved-session" },
+          { replaceRunning: false },
+        ),
+        /Local Session inspection failed/,
+      );
+      expect(await readServiceRecord(directory)).toEqual(record);
+      expect(writes).toEqual([`/service/${serviceId}/inspect`]);
     } finally {
       await release?.();
       await server.stop(true);

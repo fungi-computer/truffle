@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "bun:test";
 import { sleep, spawn, type Subprocess } from "bun";
 import { z } from "zod";
+import { createPrivateLocalServiceManager } from "../src/private-local-service.js";
 import { upgradeLocalHome } from "../src/local-upgrade.js";
 import {
   privateLocalServiceVersion,
+  privateLocalServiceProtocol,
   readServiceRegistration,
   serviceDirectory,
 } from "../src/private-local-service-discovery.js";
@@ -24,7 +26,7 @@ afterEach(async () => {
   home = undefined;
 });
 
-it("stops a live protocol-3 lease and removes its record before archiving anything", async () => {
+it("refuses an unprobeable live lease until the operator explicitly stops it", async () => {
   home = await mkdtemp(join(tmpdir(), "fungi-upgrade-stop-"));
   const directory = await serviceDirectory(join(home, ".fungi", "service"));
   const child = spawn([process.execPath, fixture, directory], {
@@ -62,6 +64,18 @@ it("stops a live protocol-3 lease and removes its record before archiving anythi
     /Restart this window/u,
   );
   expect(child.exitCode).toBeNull();
+  await assert.rejects(
+    upgradeLocalHome({
+      home,
+      newsPath,
+      spore: "0.3.1",
+      installedClientBuildId: () =>
+        Promise.resolve(privateLocalServiceVersion()),
+    }),
+    /Restart this window/u,
+  );
+  expect(child.exitCode).toBeNull();
+  await createPrivateLocalServiceManager({ home, directory }).stop();
   const outcome = await upgradeLocalHome({
     home,
     newsPath,
@@ -75,7 +89,7 @@ it("stops a live protocol-3 lease and removes its record before archiving anythi
     protocol: 3,
     build: "9".repeat(64),
   });
-  expect(outcome.report.service).toBe("stopped");
+  expect(outcome.report.service).toBe("absent");
   expect(outcome.report.archive).toBeUndefined();
   await child.exited;
   expect(await readServiceRegistration(directory)).toBeUndefined();
@@ -104,7 +118,7 @@ it("does not stop the current service on every invocation of a markerless home",
       version: z.string(),
     })
     .parse(JSON.parse(await readFile(recordPath, "utf8")));
-  record.protocol = 5;
+  record.protocol = privateLocalServiceProtocol;
   record.version = privateLocalServiceVersion();
   record.baseUrl = "http://127.0.0.1:12345/";
   delete record.endpoint;

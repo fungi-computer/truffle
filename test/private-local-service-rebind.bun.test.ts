@@ -266,6 +266,16 @@ describe("a Local service connection across a service restart", () => {
             code: "local_service_unavailable",
           },
         );
+        await assert.rejects(
+          manager.inspect(
+            { invocationRoot: project, sessionId: connection.sessionId },
+            { replaceRunning: false },
+          ),
+          {
+            name: "LocalServiceUnavailable",
+            code: "local_service_unavailable",
+          },
+        );
         expect(await manager.status()).toBeUndefined();
       } finally {
         await connection.close();

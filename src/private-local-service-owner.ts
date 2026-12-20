@@ -561,6 +561,7 @@ export function createLocalServiceOwners(
   const opening = new Map<Promise<LocalServiceOwner>, string>();
   const pendingOpenings = new Set<Promise<LocalServiceOwner>>();
   let stopping = false;
+  let admissionVersion = 0;
   let closing: Promise<void> | undefined;
   let restoring: Promise<void> | undefined;
   /** Requests, streams and operations currently using each open store. */
@@ -674,6 +675,8 @@ export function createLocalServiceOwners(
   ): Promise<Value> {
     const release = await gateFor(owner.databasePath).lease();
     try {
+      ensureRunning();
+      admissionVersion++;
       if (isArchivedStore(owner.databasePath, configRoot))
         throw new AgentArchiveRefused(
           "archived",
@@ -2254,7 +2257,36 @@ export function createLocalServiceOwners(
     }
     return result;
   }
+  async function prepareUpdate(
+    reserve: boolean,
+  ): Promise<{ kind: "idle" | "busy" }> {
+    if (pendingOpenings.size > 0 || reloading !== undefined || gates.size > 0)
+      return { kind: "busy" };
+    const beforeAdmissions = admissionVersion;
+    const entries = [...opening.keys()];
+    const runtimes = await Promise.all(entries);
+    for (const { runtime } of runtimes)
+      if (!(await runtime.idle()).idle) return { kind: "busy" };
+    // Admissions and opens may have started while the async reads were pending.
+    if (
+      pendingOpenings.size > 0 ||
+      gates.size > 0 ||
+      admissionVersion !== beforeAdmissions ||
+      entries.length !== opening.size ||
+      entries.some((entry) => !opening.has(entry))
+    )
+      return { kind: "busy" };
+    if (reserve) {
+      stopping = true;
+      if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+      // This is the stop commit point, after the cancellable wait. Keep
+      // admissions sealed until shutdown: a delayed or successor updater must
+      // never stop a new turn admitted by an elapsed reservation.
+    }
+    return { kind: "idle" };
+  }
   return {
+    prepareUpdate,
     refreshMesh: mesh.refresh,
     createSession,
     select,
