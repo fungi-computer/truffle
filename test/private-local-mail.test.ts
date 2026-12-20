@@ -706,11 +706,15 @@ it.each([
         });
         if (outcome === "cancelled") {
           await childHost.agent
-            .withMeta({ author: { id: "member-ada", name: "Ada" } })
+            .withMeta({
+              author: { kind: "member", id: "member-ada", name: "Ada" },
+            })
             .session(child.sessionId)
             .abort();
           await childHost.agent
-            .withMeta({ author: { id: "member-grace", name: "Grace" } })
+            .withMeta({
+              author: { kind: "member", id: "member-grace", name: "Grace" },
+            })
             .session(child.sessionId)
             .abort();
         }
