@@ -1,4 +1,4 @@
-import type { Model, ThinkingLevelMap } from "@earendil-works/pi-ai";
+import type { Api, Model, ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { z } from "zod";
 
 /** The thinking levels a Local model may offer. */
@@ -10,6 +10,8 @@ export const thinkingLevelSchema = z.enum([
   "xhigh",
   "max",
 ]);
+const upstreamSchema = z.string().min(3).max(512);
+const hostedIdentitySchema = z.object({ upstream: upstreamSchema });
 const catalogSchema = z.object({
   object: z.literal("list"),
   data: z
@@ -17,6 +19,7 @@ const catalogSchema = z.object({
       z.object({
         id: z.string().min(1).max(256),
         owned_by: z.string().min(1).max(256),
+        provider_id: upstreamSchema,
         name: z.string().min(1).max(256),
         context_window: z.number().int().positive(),
         max_output_tokens: z.number().int().positive(),
@@ -36,7 +39,17 @@ const catalogSchema = z.object({
 
 export type FungiHostedModel = Model<"openai-completions"> & {
   default: boolean;
+  upstream: string;
 };
+
+/** Recover Fungi's catalog metadata after Pi's generic Model interface. */
+export function fungiHostedModelUpstream(
+  model: Model<Api>,
+): string | undefined {
+  return model.provider === "fungi"
+    ? hostedIdentitySchema.parse(model).upstream
+    : undefined;
+}
 
 /** Only the Hub's hosted rows become Local models; its Billing price owns the estimate. */
 export function fungiHostedModels(
@@ -66,6 +79,7 @@ export function fungiHostedModels(
     for (const level of row.reasoning_levels) thinkingLevelMap[level] = level;
     return {
       id: row.id,
+      upstream: row.provider_id,
       name: row.name,
       provider: "fungi",
       api: "openai-completions",

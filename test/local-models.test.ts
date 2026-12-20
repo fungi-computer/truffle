@@ -2,7 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Credential, Models } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { modelScore } from "@fungi.computer/shiitake/model-list";
 import { runLocalAuthCli } from "../src/auth-cli.js";
 import { fixtureChatGPTProvider } from "./fixture-chatgpt-provider.js";
 
@@ -14,7 +15,16 @@ const tokenEndpoint = "https://auth.openai.com/api/accounts/oauth/token";
 const nativeFetch = globalThis.fetch;
 const temporaryDirectories: string[] = [];
 
+beforeEach(async () => {
+  const home = await mkdtemp(join(tmpdir(), "fungi-model-home-"));
+  temporaryDirectories.push(home);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_CONFIG_HOME", join(home, ".config"));
+  vi.stubEnv("FUNGI_SUBSCRIPTION_KILL", "");
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.stubGlobal("fetch", nativeFetch);
   await Promise.all(
     temporaryDirectories.splice(0).map(async (directory) => {
@@ -245,4 +255,131 @@ describe("private Pi OpenAI composition", () => {
     });
     expect(refreshes).toBe(1);
   });
+});
+
+// These releases have no numeric score on AA Intelligence Index v5.0.2,
+// checked 2026-12-19. Older index versions are not comparable with this scale.
+const openaiNotIndexed = new Set([
+  "chat-latest",
+  "gpt-4.1",
+  "gpt-4.1-mini",
+  "gpt-4o",
+  "gpt-4o-2024-08-06",
+  "gpt-4o-2024-11-20",
+  "gpt-4o-mini",
+  "gpt-5",
+  "gpt-5-mini",
+  "gpt-5-nano",
+  "gpt-5-pro",
+  "gpt-5.1",
+  "gpt-5.2",
+  "gpt-5.2-pro",
+  "gpt-5.3-codex",
+  "gpt-5.4",
+  "gpt-5.4-mini",
+  "gpt-5.4-nano",
+  "gpt-5.4-pro",
+  "gpt-5.5",
+  "gpt-5.5-pro",
+  "gpt-5.6-cyber",
+  "gpt-5.6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-6-astra",
+  "gpt-6-sol",
+  "gpt-6.1-sol",
+  "gpt-6.2-astra",
+  "gpt-daybreak-blue-latest",
+  "gpt-daybreak-red-latest",
+  "o3",
+  "o3-pro",
+  // Specialized releases absent from the pinned 2026-12-19 index snapshot;
+  // a general model's score does not measure its healthcare/cyber variant.
+  "gpt-6-astra-healthcare",
+  "gpt-6-cyber",
+  "gpt-6.1-sol-healthcare",
+  "gpt-6.2-astra-healthcare",
+  "gpt-6.2-sol-healthcare",
+]);
+
+it("scores every indexed OpenAI model in the default Local catalog", async () => {
+  const choices = (await listPrivateModels(await credentialPath())).filter(
+    (choice) => choice.providerId === "openai",
+  );
+  expect(choices.length).toBeGreaterThan(0);
+  for (const choice of choices) {
+    if (openaiNotIndexed.has(choice.id))
+      expect(modelScore(choice), choice.id).toBeUndefined();
+    else expect(modelScore(choice), choice.id).toBeTypeOf("number");
+  }
+  expect(
+    [...openaiNotIndexed].filter(
+      (id) => !choices.some((choice) => choice.id === id),
+    ),
+  ).toEqual([]);
+});
+
+// Public release names, independent of provider aliases and the score table.
+const publishedScores = new Map([
+  ["Amazon Ergo", 34.8],
+  ["Claude Fable 5.2", 61.6],
+  ["Claude Haiku 5.5", 34.1],
+  ["Claude Opus 5.5", 55.1],
+  ["Claude Sonnet 5.5", 52.0],
+  ["Command A+", 5.9],
+  ["DeepSeek V4.1 Flash 1214", 37.7],
+  ["ERNIE 5.5 Flash Preview", 28.9],
+  ["Gemini 4 Carbon", 55.1],
+  ["Gemini 4 Hydrogen", 49.9],
+  ["Gemini 4 Neon", 59.1],
+  ["Gemini Helium", 54.8],
+  ["GLM-5.3-Flash", 25.9],
+  ["GLM-5.4", 37.2],
+  ["GPT-6.1 Terra", 47.0],
+  ["GPT-6.2 Sol", 53.8],
+  ["GPT-6.3 Astra", 61.5],
+  ["GPT-6 Luna", 24.4],
+  ["Grok 4.7", 34.0],
+  ["Inkling 2 Mini", 19.0],
+  ["Inkling 2 Small", 27.8],
+  ["Kimi K3.1 Pro", 43.1],
+  ["Ling 3.2 Flash", 29.5],
+  ["MiMo-V2.6-Pro", 27.4],
+  ["MiniMax-M4", 42.7],
+  ["Mistral 5 Flash", 36.7],
+  ["Mistral 5 Nano", 33.3],
+  ["Mistral Large 4", 24.4],
+  ["Muse Ember 1.1", 37.1],
+  ["Muse Glimmer 1.5", 31.0],
+  ["Muse Wonder", 39.9],
+  ["Muse Wonder Full", 46.5],
+  ["Nemotron 3.5 Super VL", 12.5],
+  ["North Mini Code", 3.3],
+  ["Qwen4 35B A3B", 23.9],
+  ["Qwen4 Max", 39.2],
+  ["Beam 1.0", 15.4],
+  ["Solar Mini 4.5", 22.7],
+  ["Step 5", 36.5],
+  ["Tencent Hy4", 32.2],
+  ["Tencent Hy4 Flash", 22.3],
+]);
+
+it("scores indexed releases across the default Local providers", async () => {
+  const choices = await listPrivateModels(await credentialPath());
+  const normalize = (name: string) =>
+    name.toLowerCase().replaceAll(/[^a-z0-9+]/gu, "");
+  const published = new Map(
+    [...publishedScores].map(([name, value]) => [normalize(name), value]),
+  );
+  let covered = 0;
+  for (const choice of choices) {
+    const expected = published.get(normalize(choice.name));
+    if (expected !== undefined) {
+      expect(modelScore(choice), `${choice.providerId}/${choice.id}`).toBe(
+        expected,
+      );
+      covered += 1;
+    }
+  }
+  expect(covered).toBeGreaterThan(0);
 });

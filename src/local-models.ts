@@ -1,4 +1,8 @@
-import { modelOrder, providerOrder } from "@fungi.computer/shiitake/model-list";
+import {
+  modelOrder,
+  providerOrder,
+  publishedCost,
+} from "@fungi.computer/shiitake/model-list";
 import {
   createModels,
   getSupportedThinkingLevels,
@@ -23,6 +27,7 @@ import {
 } from "./local-extensions.js";
 import { createFungiAccountCredentialStore } from "./private-fungi-account.js";
 import { createFungiModelProvider } from "./private-fungi-model-provider.js";
+import { fungiHostedModelUpstream } from "./private-fungi-model-catalog.js";
 import { retainSubscriptionIdentity } from "./subscription-identity.js";
 import { registerSubscriptionTurnOwner } from "./subscription-turn.js";
 import {
@@ -237,6 +242,9 @@ export type PrivateLocalModelChoice = Readonly<{
   id: string;
   name: string;
   reasoning: readonly ThinkingLevel[];
+  /** USD per million tokens, when the catalog publishes a price. */
+  cost?: Readonly<{ input: number; output: number }> | undefined;
+  upstream?: string | undefined;
 }>;
 
 /** Refresh configured dynamic catalogs before exposing the bounded owner picker. */
@@ -272,6 +280,8 @@ export async function listPrivateModels(
             reasoning: getSupportedThinkingLevels(model).filter(
               (level): level is ThinkingLevel => level !== "off",
             ),
+            cost: publishedCost(model.cost),
+            upstream: fungiHostedModelUpstream(model),
           })),
       )
       .map((choice) =>

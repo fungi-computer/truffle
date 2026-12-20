@@ -176,6 +176,8 @@ export const modelChoicesSchema = z.array(
     id: z.string().min(1),
     name: z.string().min(1),
     reasoning: z.array(z.enum(modelReasoningLevels)),
+    cost: z.strictObject({ input: z.number(), output: z.number() }).optional(),
+    upstream: z.string().min(3).max(512).optional(),
   }),
 );
 

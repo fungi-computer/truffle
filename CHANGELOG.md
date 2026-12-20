@@ -1,5 +1,58 @@
 # @fungi.computer/truffle
 
+## 0.26.0
+
+### Minor Changes
+
+- Changes since 0.25.15:
+
+  - fix(shiitake): cover indexed models in the updated Pi catalogue
+  - fix(shiitake): complete model scores and packed picker contracts
+  - feat(parakeet): show cost and smarts marks and sort the model picker
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.46.3
+  - @fungi.computer/approvals@0.6.8
+  - @fungi.computer/bird-dog@0.3.25
+  - @fungi.computer/cairn@0.1.2
+  - @fungi.computer/carrier@0.3.13
+  - @fungi.computer/cordyceps@0.5.3
+  - @fungi.computer/gills@0.4.2
+  - @fungi.computer/graft@0.3.68
+  - @fungi.computer/knapsack@0.4.78
+  - @fungi.computer/lantern@0.4.13
+  - @fungi.computer/mycelium@0.6.27
+  - @fungi.computer/nacre@0.18.3
+  - @fungi.computer/seam@0.2.26
+  - @fungi.computer/session-wire@0.0.69
+  - @fungi.computer/shiitake-extensions@0.17.74
+  - @fungi.computer/shiitake@0.27.0
+  - @fungi.computer/veil@0.14.9
+  - @fungi.computer/watchdog@0.4.2
+  - @fungi.computer/whistle@0.5.0
+  - @fungi.computer/zookeeper@0.1.73
+
 ## 0.25.15
 
 ### Patch Changes

@@ -7,6 +7,8 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { fauxModelSource, memoryHost } from "@fungi.computer/shiitake/testing";
 import { type ModelPreference } from "@fungi.computer/session-wire/model-preference";
 import { openPrivateModels, listPrivateModels } from "../src/local-models.js";
+import { modelScore } from "@fungi.computer/shiitake/model-list";
+import { modelChoicesSchema } from "../src/private-local-service-discovery.js";
 import {
   createFungiAccountCredentialStore,
   switchFungiAccountTeam,
@@ -263,13 +265,23 @@ it("lists the refreshed hosted catalog through the signed-in Team, using Hub lim
     cost: catalog.data[0]?.cost,
     default: true,
   });
-  expect(await listPrivateModels(path)).toContainEqual({
+  const choices = modelChoicesSchema.parse(await listPrivateModels(path));
+  expect(choices).toContainEqual({
     providerId: "fungi",
     providerName: "Fungi",
     id: "@fungi/luna",
     name: "Luna",
+    upstream: "openai/gpt-6-luna",
     reasoning: ["low", "medium", "high"],
+    // Hub's published price rides along for the picker's cost mark.
+    cost: {
+      input: catalog.data[0]?.cost.input,
+      output: catalog.data[0]?.cost.output,
+    },
   });
+  const luna = choices.find((choice) => choice.id === "@fungi/luna");
+  if (luna === undefined) throw new Error("Missing hosted Luna");
+  expect(modelScore(luna)).toBe(24.4);
   expect(requested).toEqual([
     "https://hub.test/api/v1/teams/team-1/models",
     "https://hub.test/api/v1/teams/team-1/models",
