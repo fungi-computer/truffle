@@ -69,7 +69,7 @@ export type ExecInput = {
 };
 export type KillSignal = "SIGTERM" | "SIGKILL" | "SIGINT" | "SIGHUP";
 
-/** computerd's `WorkspaceRPC`, as `@cloudflare/computer` 0.2.1 speaks it. */
+/** Botanical computerd's current Workspace RPC, including snapshot flush proof. */
 export type ComputerdWorkspaceRpc = {
   sync: {
     push(input: {
@@ -77,6 +77,7 @@ export type ComputerdWorkspaceRpc = {
       changes: ReadableStream<ChangeEntry>;
     }): Promise<{ rev: number; appliedPushCursor: ChangeCursor }>;
     fetchChanges(input: FetchChangesInput): Promise<{
+      openFilesFlushed: true;
       currentCursor: ChangeCursor;
       appliedPushCursor: ChangeCursor;
       stream: ReadableStream<ChangeEntry>;
@@ -194,6 +195,7 @@ class FolderSync extends RpcTarget {
     const toComputer = (path: string) => this.#paths.toComputer(path);
     const result = await this.#remote.fetchChanges(request);
     return {
+      openFilesFlushed: result.openFilesFlushed,
       currentCursor: mapCursor(result.currentCursor, toComputer),
       appliedPushCursor: mapCursor(result.appliedPushCursor, toComputer),
       stream: mapEntries(result.stream, toComputer),

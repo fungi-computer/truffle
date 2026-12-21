@@ -49,6 +49,7 @@ it("translates sync entries both ways and drops what is outside the folder", asy
       fetchChanges: (input) => {
         expect(input.after).toEqual({ rev: 3, path: `${root}/a.txt` });
         return Promise.resolve({
+          openFilesFlushed: true,
           currentCursor: { rev: 4, path: null },
           appliedPushCursor: { rev: 1, path: null },
           stream: entries([

@@ -1,5 +1,28 @@
 # @fungi.computer/truffle
 
+## 0.26.10
+
+### Patch Changes
+
+- Changes since 0.26.9:
+
+  - fix(computer): save workspace before owner restart
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.48.0
+  - @fungi.computer/cordyceps@0.5.4
+  - @fungi.computer/shiitake-extensions@0.17.84
+  - @fungi.computer/whistle@0.6.1
+  - @fungi.computer/nacre@0.18.11
+  - @fungi.computer/session-wire@0.0.77
+  - @fungi.computer/shiitake@0.27.8
+  - @fungi.computer/knapsack@0.5.1
+  - @fungi.computer/graft@0.3.76
+  - @fungi.computer/zookeeper@0.1.81
+
 ## 0.26.9
 
 ### Patch Changes
