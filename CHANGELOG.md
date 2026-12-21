@@ -1,5 +1,15 @@
 # @fungi.computer/truffle
 
+## 0.26.6
+
+### Patch Changes
+
+- Republish current source after an earlier publication advanced npm beyond the
+  source version.
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/shiitake-extensions@0.17.80
+
 ## 0.26.4
 
 ### Patch Changes
