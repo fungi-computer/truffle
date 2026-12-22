@@ -10,16 +10,48 @@ import { z } from "zod";
 import { ShiitakeError } from "@fungi.computer/session-wire";
 import { inactiveSubscriptionNotice } from "./local-login.js";
 import { readOpenAIPerson } from "./private-openai-claims.js";
+import {
+  subscriptionRefreshFailure,
+  SubscriptionRefreshFailure,
+} from "./subscription-failure.js";
 import { anthropicGrantIdentity } from "./subscription-identity.js";
 
 // Associate only Local-owned collections with their actual credential owner.
 // Caller-supplied Models retain their own auth contract; never guess a file path.
-const owners = new WeakMap<Models, CredentialStore>();
+const owners = new WeakMap<
+  object,
+  {
+    store: CredentialStore;
+    report: ((failure: SubscriptionRefreshFailure) => void) | undefined;
+  }
+>();
 export function registerSubscriptionTurnOwner(
   models: Models,
   store: CredentialStore,
+  report?: (failure: SubscriptionRefreshFailure) => void,
 ): void {
-  owners.set(models, store);
+  owners.set(models, { store, report });
+}
+
+const refusedCredential = z.object({
+  type: z.literal("oauth"),
+  fungiSubscriptionRefused: z.literal(true),
+});
+
+/** Secret-free status for the exact saved sign-in; never guess a credential path. */
+export async function subscriptionNeedsSignIn(
+  models: Pick<Models, "checkAuth">,
+  providerId: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const owner = owners.get(models);
+  if (owner === undefined) return false;
+  return refusedCredential.safeParse(
+    await owner.store.read(
+      providerId,
+      signal === undefined ? undefined : { signal },
+    ),
+  ).success;
 }
 
 class SubscriptionTurnError extends Error {
@@ -77,9 +109,9 @@ export async function acquireSubscriptionTurn(
   providerId: string,
   signal: AbortSignal,
 ) {
-  const owner = owners.get(models);
+  const registration = owners.get(models);
   if (
-    owner === undefined ||
+    registration === undefined ||
     (providerId !== "anthropic" && providerId !== "openai")
   )
     return {
@@ -87,6 +119,7 @@ export async function acquireSubscriptionTurn(
       refusal: () => undefined,
       release: () => Promise.resolve(),
     };
+  const owner = registration.store;
   const provider = models.getProvider(providerId);
   if (provider === undefined)
     throw new ShiitakeError(
@@ -109,6 +142,9 @@ export async function acquireSubscriptionTurn(
     }
   };
   let pin = await readSavedCredential(providerId, { signal });
+  let refreshFailure: SubscriptionRefreshFailure | undefined;
+  if (refusedCredential.safeParse(pin).success)
+    throw new SubscriptionRefreshFailure(providerId, "refused");
   let released = false;
   let refusal: SubscriptionTurnError | undefined;
   const fail = (): never => {
@@ -118,13 +154,32 @@ export async function acquireSubscriptionTurn(
   const assertOpen = () => {
     if (released) throw new Error("Model turn already released");
     if (refusal !== undefined) throw refusal;
+    if (refreshFailure !== undefined) throw refreshFailure;
   };
   const adopt = (current: Credential | undefined) => {
     assertOpen();
     if (pin?.type !== "oauth") return pin;
-    if (sameAccount(providerId, current, pin)) pin = current;
-    else if (pin.expires <= Date.now()) fail();
+    if (sameAccount(providerId, current, pin)) {
+      if (refusedCredential.safeParse(current).success) {
+        refreshFailure = new SubscriptionRefreshFailure(providerId, "refused");
+        throw refreshFailure;
+      }
+      pin = current;
+    } else if (pin.expires <= Date.now()) fail();
     return pin;
+  };
+  // The token exchange runs under the existing owner lock. Persist only the
+  // current grant's known refusal, then throw after the owner commits it.
+  const retainRefusal = async (
+    current: OAuthCredential,
+    refresh: () => Promise<Credential | undefined>,
+  ): Promise<Credential | undefined> => {
+    try {
+      return await refresh();
+    } catch (cause) {
+      if (refreshFailure?.reason !== "refused") throw cause;
+      return { ...current, fungiSubscriptionRefused: true };
+    }
   };
   const view: CredentialStore = {
     async read(id, options) {
@@ -153,7 +208,7 @@ export async function acquireSubscriptionTurn(
             resolved = pin;
             return undefined;
           }
-          const next = await callback(current);
+          const next = await retainRefusal(current, () => callback(current));
           resolved = next ?? current;
           return next;
         },
@@ -168,7 +223,29 @@ export async function acquireSubscriptionTurn(
       Promise.reject(new Error("Turn credentials cannot be deleted")),
   };
   const scoped = createModels({ credentials: view });
-  const oauth = provider.auth.oauth;
+  const offeredOAuth = provider.auth.oauth;
+  const oauth =
+    offeredOAuth === undefined
+      ? undefined
+      : {
+          ...offeredOAuth,
+          async refresh(
+            credential: OAuthCredential,
+            refreshSignal: AbortSignal,
+          ) {
+            try {
+              const { withOAuthTokenFailure } =
+                await import("./oauth-token-request.js");
+              return await withOAuthTokenFailure(providerId, () =>
+                offeredOAuth.refresh(credential, refreshSignal),
+              );
+            } catch (cause) {
+              refreshFailure = subscriptionRefreshFailure(providerId, cause);
+              registration.report?.(refreshFailure);
+              throw refreshFailure;
+            }
+          },
+        };
   const refreshRejected = async (
     rejected: OAuthCredential,
     requestSignal: AbortSignal,
@@ -181,7 +258,9 @@ export async function acquireSubscriptionTurn(
       if (!sameAccount(providerId, saved, rejected)) return fail();
       if (saved.access !== rejected.access) return undefined;
       if (oauth === undefined) throw new Error("Turn OAuth unavailable");
-      return oauth.refresh(saved, AbortSignal.timeout(15_000));
+      return retainRefusal(saved, () =>
+        oauth.refresh(saved, AbortSignal.timeout(15_000)),
+      );
     });
     requestSignal.throwIfAborted();
     const next = adopt(current);
@@ -226,6 +305,7 @@ export async function acquireSubscriptionTurn(
     providerId === "anthropic" && oauth !== undefined
       ? {
           ...provider,
+          auth: { ...provider.auth, oauth },
           stream: (model, context, options) =>
             provider.stream(
               model,
@@ -240,7 +320,9 @@ export async function acquireSubscriptionTurn(
               fetch: recoveringFetch(options?.fetch),
             }),
         }
-      : provider,
+      : oauth === undefined
+        ? provider
+        : { ...provider, auth: { ...provider.auth, oauth } },
   );
   try {
     // Pin/refresh at acquisition, not at the first tool iteration.
@@ -255,11 +337,12 @@ export async function acquireSubscriptionTurn(
   } catch (error) {
     pin = undefined;
     if (refusal !== undefined) throw refusal;
+    if (refreshFailure !== undefined) throw refreshFailure;
     throw error;
   }
   return {
     models: scoped,
-    refusal: () => refusal,
+    refusal: () => refusal ?? refreshFailure,
     release: () => {
       released = true;
       pin = undefined;

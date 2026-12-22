@@ -18,6 +18,8 @@ import {
   type SavedCredential,
 } from "./local-login.js";
 import { openPrivateModels } from "./local-models.js";
+import { subscriptionNeedsSignIn } from "./subscription-turn.js";
+export { subscriptionNeedsSignIn };
 import { modelCredentialPermission } from "@fungi.computer/veil/model-credentials";
 import { createPrivateCredentialStore } from "./private-file-credential-store.js";
 import {
@@ -43,6 +45,8 @@ export type LocalAuthStatus =
       providerName: string;
       state: "configured" | "saved";
       verified?: boolean | undefined;
+      /** The saved subscription was refused; a person must sign in again. */
+      reauthenticate?: boolean | undefined;
       type: AuthType;
     }>
   | Readonly<{
@@ -548,8 +552,19 @@ async function providerStatus(
     state: "configured",
     type: checked.type,
   } as const;
-  if (checked.type === "oauth")
-    return { status, message: "signed in (subscription)" };
+  if (checked.type === "oauth") {
+    const reauthenticate = await subscriptionNeedsSignIn(
+      models,
+      provider.id,
+      signal,
+    );
+    return reauthenticate
+      ? {
+          status: { ...status, reauthenticate: true },
+          message: "Sign in again (subscription).",
+        }
+      : { status, message: "signed in (subscription)" };
+  }
   if (provider.id !== "openai" && provider.id !== "anthropic") {
     const key = await effectiveApiKey(models, provider.id, signal);
     return key === undefined
@@ -631,7 +646,10 @@ async function status(
     writeMessage(
       output,
       interaction,
-      statuses.some((entry) => entry.state === "configured")
+      statuses.some(
+        (entry) =>
+          entry.state === "configured" && entry.reauthenticate !== true,
+      )
         ? `${String(others)} other providers available. Use ${login} to add one.`
         : `No model connected. Use ${login}.`,
     );
@@ -643,19 +661,29 @@ async function status(
 
 // A saved key can be expired, offline or unsupported by the verifier.
 // A removed extension can leave a credential with no current registry entry.
-function savedProviders(
+async function savedProviders(
   models: LocalAuthModels,
   entries: readonly SavedCredential[],
 ) {
   const names = new Map(
     models.getProviders().map((provider) => [provider.id, provider.name]),
   );
-  return entries.map(({ providerId, type }) => ({
-    providerId,
-    providerName: names.get(providerId) ?? providerId,
-    type,
-    state: "saved" as const,
-  }));
+  return Promise.all(
+    entries.map(async ({ providerId, type }) => {
+      const status: LocalAuthStatus = {
+        providerId,
+        providerName: names.get(providerId) ?? providerId,
+        type,
+        state: "saved",
+      };
+      if (
+        type === "oauth" &&
+        (await subscriptionNeedsSignIn(models, providerId))
+      )
+        return { ...status, reauthenticate: true };
+      return status;
+    }),
+  );
 }
 
 async function runCommand(
@@ -683,7 +711,7 @@ async function runCommand(
     await login(models, command, signal, input, output, host, interaction);
     return { kind: "completed" };
   }
-  const stored = savedProviders(models, await saved()).map(
+  const stored = (await savedProviders(models, await saved())).map(
     ({ providerId, providerName }) => ({ id: providerId, name: providerName }),
   );
   const candidates =
@@ -790,7 +818,7 @@ export async function runLocalAuthCli(
     if (command.type === "status" && options.savedOnly)
       return {
         kind: "status",
-        providers: savedProviders(models, await saved()),
+        providers: await savedProviders(models, await saved()),
       };
     return await runCommand(
       command,

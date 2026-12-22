@@ -2,6 +2,7 @@ import {
   createModels,
   createProvider,
   type AuthInteraction,
+  type OAuthCredential,
 } from "@earendil-works/pi-ai";
 import {
   stream,
@@ -37,6 +38,7 @@ import {
 } from "../src/private-local-service-discovery.js";
 import { openAIAccessToken } from "./openai-fixtures.js";
 import { fixtureChatGPTProvider } from "./fixture-chatgpt-provider.js";
+import { OAuthTokenRequestFailure } from "../src/oauth-token-failure.js";
 import {
   fixtureProvider,
   loginExtensionEntry,
@@ -301,6 +303,7 @@ test("cancelling an auth dialog aborts its remote operation and leaves the servi
 async function inAppOpenAILogin(
   access = openAIAccessToken("fixture-openai-person"),
   failure?: Error,
+  tokenRequest?: () => Promise<OAuthCredential>,
 ) {
   // Never rely on HOME (Bun keeps homedir() fixed): inject explicit paths,
   // and fail if the real default credential or device-id file changes.
@@ -317,11 +320,22 @@ async function inAppOpenAILogin(
     | Readonly<{ completed: false; cause: unknown }>
     | undefined;
   try {
+    const provider = fixtureChatGPTProvider(access, failure);
+    if (tokenRequest !== undefined) {
+      assert.ok(provider.auth.oauth);
+      provider.auth.oauth = {
+        ...provider.auth.oauth,
+        async login() {
+          await tokenRequest();
+          throw new Error("Fixture token request unexpectedly succeeded");
+        },
+      };
+    }
     const runAuth: typeof runLocalAuthCli = async (args, options) =>
       runLocalAuthCli(args, {
         ...options,
         models: await openPrivateModels(path, {
-          providers: [fixtureChatGPTProvider(access, failure)],
+          providers: [provider],
         }),
         getDeviceId: () => createPrivateCredentialStore(path).getDeviceId(),
       });
@@ -426,6 +440,28 @@ test("a provider callback-port refusal reaches the dialog without binding a port
   assert.equal(stored, undefined);
 });
 
+/** Fake only the provider exchange; the real service keeps its loopback HTTP. */
+function fakeOpenAITokenTransport(
+  nativeFetch: typeof fetch,
+  exchange: (init: Parameters<typeof fetch>[1]) => Promise<Response>,
+): typeof fetch {
+  return Object.assign(
+    (
+      input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url === "https://auth.openai.com/api/accounts/oauth/token")
+        return exchange(init);
+      const local = new URL(url);
+      assert.equal(local.protocol, "http:");
+      assert.equal(local.hostname, "127.0.0.1");
+      return nativeFetch(input, init);
+    },
+    nativeFetch,
+  );
+}
+
 test("Pi's real token-request refusal crosses auth RPC as status only", async () => {
   registerBunOAuthFlows();
   const oauth = builtinProviders().find((provider) => provider.id === "openai")
@@ -434,72 +470,52 @@ test("Pi's real token-request refusal crosses auth RPC as status only", async ()
   const marker = "fixture-token-response-body-must-not-cross";
   const nativeFetch = globalThis.fetch;
   let requests = 0;
-  let failure: unknown;
   try {
-    globalThis.fetch = Object.assign(
-      (
-        input: Parameters<typeof globalThis.fetch>[0],
-        init?: Parameters<typeof globalThis.fetch>[1],
-      ) => {
-        const url = input instanceof Request ? input.url : input.toString();
-        assert.equal(url, "https://auth.openai.com/api/accounts/oauth/token");
-        assert.ok(init?.body instanceof URLSearchParams);
-        assert.equal(init.body.get("grant_type"), "refresh_token");
-        requests++;
-        return Promise.resolve(new Response(marker, { status: 403 }));
-      },
-      nativeFetch,
+    globalThis.fetch = fakeOpenAITokenTransport(nativeFetch, (init) => {
+      assert.ok(init?.body instanceof URLSearchParams);
+      assert.equal(init.body.get("grant_type"), "refresh_token");
+      requests++;
+      return Promise.resolve(new Response(marker, { status: 403 }));
+    });
+    // Reach Pi's real token transport inside Local's sign-in execution scope.
+    const { outcome, stored } = await inAppOpenAILogin(
+      openAIAccessToken("fixture-openai-person"),
+      undefined,
+      () =>
+        oauth.refresh(
+          {
+            type: "oauth",
+            access: openAIAccessToken("fixture-openai-person"),
+            refresh: "fixture-refresh",
+            expires: 0,
+            clientId: "oaiapp_synthetic",
+          },
+          AbortSignal.timeout(5_000),
+        ),
     );
-    // Pi's refresh and code exchange share requestToken. Reach that real
-    // unpatched implementation without starting its OAuth callback server.
-    failure = await oauth
-      .refresh(
-        {
-          type: "oauth",
-          access: openAIAccessToken("fixture-openai-person"),
-          refresh: "fixture-refresh",
-          expires: 0,
-          clientId: "oaiapp_synthetic",
-        },
-        AbortSignal.timeout(5_000),
-      )
-      .then(
-        () => undefined,
-        (cause: unknown) => cause,
-      );
+    assert.ok(outcome?.completed === false);
+    const cause = outcome.cause;
+    assert.ok(cause instanceof Error && "failure" in cause);
+    const serialized = JSON.stringify({
+      failure: cause.failure,
+      message: cause.message,
+      stack: cause.stack,
+    });
+    assert.equal(serialized.includes(marker), false);
+    assert.equal(serialized.includes('"status":403'), true);
+    assert.deepEqual(cause.failure, {
+      category: "token-exchange-rejected",
+      status: 403,
+    });
+    assert.equal(
+      cause.message,
+      "The provider refused the sign-in token exchange (HTTP 403).",
+    );
+    assert.equal(stored, undefined);
+    assert.equal(requests, 1);
   } finally {
     globalThis.fetch = nativeFetch;
   }
-  assert.equal(requests, 1);
-  assert.ok(failure instanceof Error);
-  assert.equal(
-    failure.message,
-    `OpenAI OAuth token request failed (403): ${marker}`,
-  );
-  const { outcome, stored } = await inAppOpenAILogin(
-    openAIAccessToken("fixture-openai-person"),
-    failure,
-  );
-  assert.ok(outcome?.completed === false);
-  const cause = outcome.cause;
-  assert.ok(cause instanceof Error);
-  assert.ok("failure" in cause);
-  const serialized = JSON.stringify({
-    failure: cause.failure,
-    message: cause.message,
-    stack: cause.stack,
-  });
-  assert.equal(serialized.includes(marker), false);
-  assert.equal(serialized.includes('"status":403'), true);
-  assert.deepEqual(cause.failure, {
-    category: "token-exchange-rejected",
-    status: 403,
-  });
-  assert.equal(
-    cause.message,
-    "OpenAI refused the sign-in token exchange (HTTP 403).",
-  );
-  assert.equal(stored, undefined);
 });
 
 test("an embedded Pi token-error prefix remains unknown and does not expose its suffix", async () => {
@@ -513,7 +529,10 @@ test("an embedded Pi token-error prefix remains unknown and does not expose its 
   assert.ok(outcome?.completed === false);
   const cause = outcome.cause;
   assert.ok(cause instanceof Error && "failure" in cause);
-  assert.deepEqual(cause.failure, { category: "unknown", errorName: "Error" });
+  assert.deepEqual(cause.failure, {
+    category: "unknown",
+    errorName: "Error",
+  });
   assert.equal(
     cause.message,
     "Local authentication failed (unknown: Error). Nothing was saved.",
@@ -526,6 +545,27 @@ test("an embedded Pi token-error prefix remains unknown and does not expose its 
     }).includes(marker),
     false,
   );
+});
+
+test("an unreadable successful token answer reaches in-app sign-in as unreadable, not refused", async () => {
+  const { outcome, stored } = await inAppOpenAILogin(
+    undefined,
+    new OAuthTokenRequestFailure("openai", {
+      kind: "oauth_http",
+      status: 200,
+      error: "invalid_response",
+    }),
+  );
+  assert.ok(outcome?.completed === false);
+  assert.ok(outcome.cause instanceof Error && "failure" in outcome.cause);
+  assert.deepEqual(outcome.cause.failure, {
+    category: "token-exchange-invalid-response",
+  });
+  assert.equal(
+    outcome.cause.message,
+    "The provider's sign-in answer could not be read. Try signing in again.",
+  );
+  assert.equal(stored, undefined);
 });
 
 test("Pi's Anthropic browser sign-in opens the paste dialog through the service, and a blank paste is a typed failure", async () => {
@@ -879,5 +919,88 @@ test.each(["approved", "expired"])(
     } finally {
       await rm(home, { recursive: true, force: true });
     }
+  },
+);
+
+test("refused-subscription metadata survives native RPC and account status", async () => {
+  const refused = {
+    providerId: "openai",
+    providerName: "OpenAI",
+    state: "configured",
+    type: "oauth",
+    reauthenticate: true,
+  } as const;
+  await withService(
+    () => Promise.resolve({ kind: "status", providers: [refused] }),
+    async (manager) => {
+      const owner = localAccountOwner(manager, () => []);
+      const signal = new AbortController().signal;
+      assert.deepEqual(await owner.access(signal), [refused]);
+      assert.equal(await owner.status(signal), "OpenAI: Sign in again");
+    },
+  );
+});
+
+test.each([
+  {
+    reason: "network",
+    cause: new TypeError("fixture-private-network"),
+    message:
+      "The sign-in service couldn't be reached. Check your connection and try again.",
+  },
+  {
+    reason: "timeout",
+    cause: new DOMException("fixture-private-timeout", "TimeoutError"),
+    message: "Sign-in timed out. Try again.",
+  },
+])(
+  "Pi token $reason crosses sign-in RPC as a safe transport reason",
+  async ({ reason, cause, message }) => {
+    registerBunOAuthFlows();
+    const oauth = builtinProviders().find((one) => one.id === "openai")?.auth
+      .oauth;
+    assert.ok(oauth);
+    const nativeFetch = globalThis.fetch;
+    let result: Awaited<ReturnType<typeof inAppOpenAILogin>>;
+    try {
+      globalThis.fetch = fakeOpenAITokenTransport(nativeFetch, () =>
+        Promise.reject(cause),
+      );
+      result = await inAppOpenAILogin(
+        openAIAccessToken("fixture-openai-person"),
+        undefined,
+        () =>
+          oauth.refresh(
+            {
+              type: "oauth",
+              access: openAIAccessToken("fixture-openai-person"),
+              refresh: "fixture-refresh",
+              expires: 0,
+              clientId: "oaiapp_synthetic",
+            },
+            AbortSignal.timeout(5_000),
+          ),
+      );
+    } finally {
+      globalThis.fetch = nativeFetch;
+    }
+    const { outcome, stored } = result;
+    assert.ok(outcome?.completed === false);
+    const error = outcome.cause;
+    assert.ok(error instanceof Error && "failure" in error);
+    assert.deepEqual(error.failure, {
+      category: "token-exchange-unreachable",
+      reason,
+    });
+    assert.equal(error.message, message);
+    assert.equal(
+      JSON.stringify({
+        failure: error.failure,
+        message: error.message,
+        stack: error.stack,
+      }).includes("fixture-private-"),
+      false,
+    );
+    assert.equal(stored, undefined);
   },
 );

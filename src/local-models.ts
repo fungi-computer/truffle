@@ -1,3 +1,4 @@
+import { markExtensionLogin } from "./local-login-source.js";
 import {
   modelOrder,
   providerOrder,
@@ -30,6 +31,7 @@ import { createFungiModelProvider } from "./private-fungi-model-provider.js";
 import { fungiHostedModelUpstream } from "./private-fungi-model-catalog.js";
 import { retainSubscriptionIdentity } from "./subscription-identity.js";
 import { registerSubscriptionTurnOwner } from "./subscription-turn.js";
+import { createLocalFailureLogger } from "./log-event.js";
 import {
   capturePrivateLocalConfigRoot,
   type PrivateLocalConfigRoot,
@@ -50,9 +52,20 @@ const allowedHere = (
 
 /** Anthropic and OpenAI sign-ins keep their account identity across refresh. */
 function retainIdentity(providerId: string, oauth: OAuthAuth): OAuthAuth {
-  return providerId === "anthropic" || providerId === "openai"
-    ? retainSubscriptionIdentity(oauth, providerId)
-    : oauth;
+  if (providerId !== "anthropic" && providerId !== "openai") return oauth;
+  return retainSubscriptionIdentity(
+    {
+      ...oauth,
+      async login(interaction, options) {
+        const { withOAuthTokenFailure } =
+          await import("./oauth-token-request.js");
+        return withOAuthTokenFailure(providerId, () =>
+          oauth.login(interaction, options),
+        );
+      },
+    },
+    providerId,
+  );
 }
 
 /** Keep only the login methods Veil's provider policy allows on this machine. */
@@ -137,10 +150,10 @@ function mergeExtensionLogins(
         ...provider,
         auth: {
           ...provider.auth,
-          oauth: {
+          oauth: markExtensionLogin({
             ...oauth,
             loginLabel: `${oauth.loginLabel ?? oauth.name} · from ${extensionId}`,
-          },
+          }),
         },
       });
     } else {
@@ -148,10 +161,10 @@ function mergeExtensionLogins(
         ...provider,
         auth: {
           ...provider.auth,
-          apiKey: {
+          apiKey: markExtensionLogin({
             ...contribution.apiKey,
             name: `${contribution.apiKey.name} · from ${extensionId}`,
-          },
+          }),
         },
       });
     }
@@ -220,7 +233,10 @@ export async function openPrivateModels(
   const report = providerOptions.report ?? reportToStderr;
   const credentials = createFungiAccountCredentialStore(options);
   const models = createModels({ credentials });
-  registerSubscriptionTurnOwner(models, credentials);
+  const logFailure = createLocalFailureLogger(configRoot);
+  registerSubscriptionTurnOwner(models, credentials, (failure) => {
+    logFailure("subscription.refresh", failure);
+  });
   for (const provider of providerOptions.providers ?? builtinProviders()) {
     const permitted = locallyPermitted(provider);
     if (permitted !== undefined) models.setProvider(permitted);

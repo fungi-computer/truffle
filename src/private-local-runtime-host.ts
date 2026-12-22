@@ -110,7 +110,10 @@ import {
   capturePrivateLocalConfigRoot,
   type PrivateLocalConfigRoot,
 } from "./private-local-config-root.js";
-import { acquireSubscriptionTurn } from "./subscription-turn.js";
+import {
+  acquireSubscriptionTurn,
+  subscriptionNeedsSignIn,
+} from "./subscription-turn.js";
 import { listOfferedLocalModels } from "./private-local-default-model.js";
 import {
   ensureAgentDefaultModelTable,
@@ -1082,8 +1085,12 @@ export function createPrivateLocalModelSource(
         throw new Error("Local model provider is not registered");
       const auth = await models.checkAuth(provider.id, { signal });
       signal.throwIfAborted();
-      const source =
-        auth === undefined
+      const reauthenticate =
+        auth?.type === "oauth" &&
+        (await subscriptionNeedsSignIn(models, provider.id, signal));
+      const source = reauthenticate
+        ? "Sign in again"
+        : auth === undefined
           ? "Sign in required"
           : auth.source === undefined || auth.source === "OAuth"
             ? auth.type === "oauth"
@@ -1096,7 +1103,10 @@ export function createPrivateLocalModelSource(
         providerName: provider.name,
         modelId: selected.id,
         modelName: selected.name,
-        credential: { kind: auth?.type ?? "missing", source },
+        credential: {
+          kind: reauthenticate ? "missing" : (auth?.type ?? "missing"),
+          source,
+        },
         reasoning,
         label: `Shiitake · ${selected.name} (${reasoning ?? "no reasoning"}) · ${source}`,
       });
@@ -1208,7 +1218,7 @@ export function createPrivateLocalModelSource(
                 network: provider.networkFailure(),
               };
               const message =
-                cause === undefined
+                cause === undefined || evidence.refusal !== undefined
                   ? modelFailureMessage(selected.provider, evidence)
                   : `${selected.provider} ${cause instanceof Error && cause.name === "TimeoutError" ? "request timed out" : cause instanceof Error && cause.name === "AbortError" ? "request was aborted" : "connection failed"} after ${String(Date.now() - startedAt)} ms. Retry the request.`;
               const result: AssistantMessage = {

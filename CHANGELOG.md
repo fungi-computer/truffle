@@ -1,5 +1,15 @@
 # @fungi.computer/truffle
 
+## 0.26.12
+
+### Patch Changes
+
+- Changes since 0.26.11:
+
+  - fix(spore): restore sign-in recovery actions
+  - fix(spore): preserve subscription refusal causes
+  - fix(spore): explain subscription refusals and renew sign-ins
+
 ## 0.26.11
 
 ### Patch Changes

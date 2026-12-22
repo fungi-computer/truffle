@@ -1,3 +1,4 @@
+import { ShiitakeError } from "@fungi.computer/session-wire";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import {
@@ -14,7 +15,8 @@ const subscriptionNames: ReadonlyMap<string, string> = new Map([
 
 /** Evidence owned by one Local request, never inferred from assistant prose. */
 export type ModelFailureInput = Readonly<{
-  refusal?: Readonly<{ category: string; message: string }> | undefined;
+  refusal?:
+    Readonly<{ category: string; message: string }> | ShiitakeError | undefined;
   upstream?: AssistantMessage | undefined;
   rejection?: ProviderRejection | undefined;
   network?: "dns" | "offline" | "refused" | undefined;
@@ -36,6 +38,10 @@ export function modelFailureMessage(
   failure: ModelFailureInput,
 ): string {
   const name = providerDisplayNames.get(provider) ?? provider;
+  if (failure.refusal !== undefined)
+    return failure.refusal instanceof ShiitakeError
+      ? failure.refusal.message
+      : `${failure.refusal.category}: ${failure.refusal.message}`;
   if (failure.network !== undefined) {
     const reason = {
       dns: "DNS lookup failed",
@@ -44,8 +50,6 @@ export function modelFailureMessage(
     }[failure.network];
     return `Could not reach ${name}: ${reason}. Check this machine's connection settings.`;
   }
-  if (failure.refusal !== undefined)
-    return `${failure.refusal.category}: ${failure.refusal.message}`;
   // Typed limit evidence wins over all SDK/provider wording. Account quota
   // exhaustion is not evidence about a Claude or ChatGPT subscription.
   if (failure.rejection?.code === "usage-limit-reached") {

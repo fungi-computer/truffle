@@ -1,3 +1,4 @@
+import { oauthTokenFailure } from "./oauth-token-failure.js";
 import { FungiDeviceCodeExpired } from "./private-fungi-auth-error.js";
 import type {
   AuthInteraction,
@@ -42,6 +43,7 @@ const authStatusSchema = z.discriminatedUnion("state", [
     state: z.enum(["configured", "saved"]),
     type: z.enum(["oauth", "api_key"]),
     verified: z.boolean().optional(),
+    reauthenticate: z.boolean().optional(),
   }),
   z.object({
     providerId: z.string(),
@@ -148,6 +150,11 @@ const localAuthFailureSchema = z.discriminatedUnion("category", [
     category: z.literal("token-exchange-rejected"),
     status: z.number().int().min(100).max(599),
   }),
+  z.strictObject({ category: z.literal("token-exchange-invalid-response") }),
+  z.strictObject({
+    category: z.literal("token-exchange-unreachable"),
+    reason: z.enum(["network", "timeout"]),
+  }),
   z.strictObject({ category: z.literal("cancelled") }),
   z.strictObject({ category: z.literal("device-code-expired") }),
   z.strictObject({ category: z.literal("no-key-entered") }),
@@ -176,12 +183,10 @@ const wireResultSchema = z.union([
   }),
 ]);
 
-/** Pi 1.3.0's fixed error prefixes; never retain a provider body suffix. */
+/** Pi's fixed callback diagnostics; token failures use closed transport facts. */
 const callbackPortInUse = /^Port \d+ is in use\b/u;
 const oauthStateMismatch = "OAuth state mismatch";
 const missingAuthorizationCode = "Missing authorization code";
-const openAITokenRequestFailed =
-  /^OpenAI OAuth token request failed \(([1-5]\d{2})\)/u;
 
 function classifyFailure(
   cause: unknown,
@@ -205,14 +210,16 @@ function classifyFailure(
   }
   if (cause instanceof OpenAIIdentityUnavailable)
     return { category: "identity-unavailable", detail: cause.detail };
-  if (cause instanceof Error) {
-    const tokenRequest = openAITokenRequestFailed.exec(cause.message);
-    if (tokenRequest !== null)
-      return {
-        category: "token-exchange-rejected",
-        status: Number(tokenRequest[1]),
-      };
-  }
+  const tokenFailure = oauthTokenFailure(cause);
+  if (tokenFailure?.kind === "oauth_http")
+    return tokenFailure.error === "invalid_response"
+      ? { category: "token-exchange-invalid-response" }
+      : { category: "token-exchange-rejected", status: tokenFailure.status };
+  if (tokenFailure?.kind === "oauth_transport")
+    return {
+      category: "token-exchange-unreachable",
+      reason: tokenFailure.reason,
+    };
   if (cause instanceof Error && callbackPortInUse.test(cause.message))
     return { category: "callback-port-in-use" };
   if (cause instanceof Error && cause.message === oauthStateMismatch)
@@ -256,7 +263,13 @@ function failureText(failure: LocalAuthFailureCategory): string {
     case "oauth-state-mismatch":
       return "The sign-in redirect did not belong to this attempt. Start the sign-in again.";
     case "token-exchange-rejected":
-      return `OpenAI refused the sign-in token exchange (HTTP ${String(failure.status)}).`;
+      return `The provider refused the sign-in token exchange (HTTP ${String(failure.status)}).`;
+    case "token-exchange-invalid-response":
+      return "The provider's sign-in answer could not be read. Try signing in again.";
+    case "token-exchange-unreachable":
+      return failure.reason === "timeout"
+        ? "Sign-in timed out. Try again."
+        : "The sign-in service couldn't be reached. Check your connection and try again.";
     case "cancelled":
       return "Authentication cancelled";
     case "api-key-refused":

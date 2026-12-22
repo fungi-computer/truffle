@@ -1,3 +1,4 @@
+import { isExtensionLogin } from "./local-login-source.js";
 import { popularProviderIds as localPopularProviderIds } from "@fungi.computer/shiitake/model-list";
 import type {
   ApiKeyAuth,
@@ -72,6 +73,8 @@ export function inactiveSubscriptions(
 export type LocalLoginMethod = Readonly<{
   kind: "api_key" | "subscription";
   label: string;
+  /** Present only for an enabled, host-validated extension slot. */
+  source?: "extension";
 }>;
 
 /** One provider Local can sign in to, derived from Pi's provider data. */
@@ -92,13 +95,28 @@ export function localLoginProviders(
 ): readonly LocalLoginProvider[] {
   return providers.flatMap((provider) => {
     const methods: LocalLoginMethod[] = [];
-    if (provider.auth.apiKey?.login !== undefined)
-      methods.push({ kind: "api_key", label: provider.auth.apiKey.name });
-    if (provider.auth.oauth !== undefined)
-      methods.push({
+    if (provider.auth.apiKey?.login !== undefined) {
+      const method: LocalLoginMethod = {
+        kind: "api_key",
+        label: provider.auth.apiKey.name,
+      };
+      methods.push(
+        isExtensionLogin(provider.auth.apiKey)
+          ? { ...method, source: "extension" }
+          : method,
+      );
+    }
+    if (provider.auth.oauth !== undefined) {
+      const method: LocalLoginMethod = {
         kind: "subscription",
         label: provider.auth.oauth.loginLabel ?? provider.auth.oauth.name,
-      });
+      };
+      methods.push(
+        isExtensionLogin(provider.auth.oauth)
+          ? { ...method, source: "extension" }
+          : method,
+      );
+    }
     return methods.length === 0
       ? []
       : [{ id: provider.id, name: provider.name, methods }];
@@ -310,8 +328,10 @@ export function localAccountOwner(
       );
     },
     status: async (signal: AbortSignal) => {
-      const configured = (await access(signal)).map(
-        (provider) => `${provider.providerName}: configured (${provider.type})`,
+      const configured = (await access(signal)).map((provider) =>
+        provider.reauthenticate === true
+          ? `${provider.providerName}: Sign in again`
+          : `${provider.providerName}: configured (${provider.type})`,
       );
       return configured.length === 0
         ? "No model provider is signed in. Use /login to add one."

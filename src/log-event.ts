@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { ShiitakeError } from "@fungi.computer/session-wire";
 import { privateSqliteFailureCode } from "./private-sqlite-failure.js";
 import { z } from "zod";
+import { SubscriptionRefreshFailure } from "./subscription-failure.js";
 
 const tagSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/);
 const failureCodeSchema = z.object({ code: tagSchema });
@@ -39,6 +40,9 @@ export type LocalFailureMetadata = Readonly<{
   /** Closed, content-free diagnostics for the Mule listener's store failure. */
   recorderCause?: string;
   sqliteCause?: string;
+  subscriptionProvider?: SubscriptionRefreshFailure["providerId"];
+  subscriptionReason?: SubscriptionRefreshFailure["reason"];
+  subscriptionHttpStatus?: number;
 }>;
 
 /** The only persistable projection of a caught Local failure. */
@@ -56,6 +60,16 @@ export function localFailureMetadata(
   const tag = failureTag(cause);
   const metadata: LocalFailureMetadata =
     tag === undefined ? base : { ...base, failureTag: tag };
+  if (cause instanceof SubscriptionRefreshFailure) {
+    const subscription = {
+      ...metadata,
+      subscriptionProvider: cause.providerId,
+      subscriptionReason: cause.reason,
+    };
+    return cause.httpStatus === undefined
+      ? subscription
+      : { ...subscription, subscriptionHttpStatus: cause.httpStatus };
+  }
   const parsed = listenerFailureSchema.safeParse(underlying);
   if (!parsed.success) return metadata;
   const store = parsed.data.cause;

@@ -375,7 +375,10 @@ it.each([
     expect(requests).toBe(1);
     expect(refreshes).toBe(scenario === "refresh-failure" ? 1 : 0);
     if (scenario === "switch" || scenario === "logout")
-      expect(turn.refusal()?.category).toBe("account-switched-during-turn");
+      expect(turn.refusal()).toHaveProperty(
+        "category",
+        "account-switched-during-turn",
+      );
   } finally {
     await turn.release();
   }
