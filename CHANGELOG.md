@@ -1,5 +1,31 @@
 # @fungi.computer/truffle
 
+## 0.26.15
+
+### Patch Changes
+
+- Changes since 0.26.14:
+
+  - fix(hub): charge a failed answer once and give our own reason
+  - fix(local): keep retrying a silent provider on the person's own key
+  - fix(oyster): open setup once and explain computer failures
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.49.1
+  - @fungi.computer/carrier@0.4.0
+  - @fungi.computer/shiitake@0.27.11
+  - @fungi.computer/knapsack@0.6.1
+  - @fungi.computer/nacre@0.19.1
+  - @fungi.computer/session-wire@0.0.80
+  - @fungi.computer/seam@0.2.28
+  - @fungi.computer/graft@0.3.79
+  - @fungi.computer/mycelium@0.6.32
+  - @fungi.computer/shiitake-extensions@0.17.87
+  - @fungi.computer/zookeeper@0.1.84
+  - @fungi.computer/veil@0.14.14
+
 ## 0.26.14
 
 ### Patch Changes

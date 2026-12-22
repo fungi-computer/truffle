@@ -715,6 +715,9 @@ it.each([
         releaseReopen.resolve(undefined);
         if (!recoveryStopRequested) prefix ??= await ready();
       }
+      // Shutdown proves closure and retained recovery hints, not execution of
+      // every queued turn by a service that has already stopped.
+      if (recoveryStopRequested) return;
       // The resume cases send no /select, Session read or watch to restart.
       for (
         let attempt = 0;

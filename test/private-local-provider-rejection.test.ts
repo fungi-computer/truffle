@@ -63,6 +63,8 @@ async function turnFailureFor(reply: () => Response) {
     signal: new AbortController().signal,
   });
   try {
+    // The person's own sign-in: a silent provider is asked again.
+    expect(acquisition.retryAfterLimit).toBe(true);
     if (acquisition.stream === undefined) throw new Error("Missing stream");
     const stream = await acquisition.stream(
       acquisition.model,

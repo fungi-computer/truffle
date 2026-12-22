@@ -8,6 +8,10 @@ import {
   runPrivateLocalComputer,
 } from "./private-local-computer-attach.js";
 
+import { computerStartupFailure } from "./private-local-computer-backend.js";
+
+class AttachmentRefused extends Error {}
+
 // The CLI receives credentials through stdin, never argv or diagnostic output.
 const attachment = z.strictObject({
   endpoint: z.url(),
@@ -48,7 +52,8 @@ async function main() {
         },
         { credentialPath: input.credentialPath, ownerKey: input.ownerKey },
       );
-      if (attached.kind !== "attached") throw new Error("Attachment refused");
+      if (attached.kind !== "attached")
+        throw new AttachmentRefused("Attachment refused");
       controller.signal.throwIfAborted();
       await runPrivateLocalComputer(input.endpoint, attached.computerId, {
         credentialPath: input.credentialPath,
@@ -84,7 +89,11 @@ async function main() {
 
 if (import.meta.main) {
   main().catch((cause: unknown) => {
-    process.stdout.write('{"kind":"no_runtime"}\n');
+    const status =
+      cause instanceof AttachmentRefused
+        ? { kind: "no_runtime", reason: "attachment" }
+        : computerStartupFailure(cause);
+    process.stdout.write(JSON.stringify(status) + "\n");
     process.exitCode =
       cause instanceof SyntaxError || cause instanceof z.ZodError ? 2 : 1;
   });

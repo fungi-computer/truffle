@@ -222,3 +222,29 @@ it.each([
     expect(modelFailureRetryable(evidence)).toBe(false);
   },
 );
+
+it("shows the Hub's own sentence for a failed call that cost credit, or may have", async () => {
+  const answer = (code: string, message: string) => () =>
+    Promise.resolve(
+      Response.json({ error: { code, message } }, { status: 424 }),
+    );
+  const read = async (fetch: () => Promise<Response>) => {
+    const provider = observeLocalProviderStatus({
+      fetch: Object.assign(fetch, globalThis.fetch),
+    });
+    await provider.fetch("https://hub.test/v1/chat/completions");
+    const failure = {
+      rejection: provider.rejection(),
+      cost: provider.callCost(),
+    };
+    expect(modelFailureRetryable(failure)).toBe(false);
+    return modelFailureMessage("fungi", failure);
+  };
+  for (const code of ["usage_unknown", "failed_and_charged"])
+    expect(await read(answer(code, "The model broke off."))).toBe(
+      "The model broke off.",
+    );
+  expect(await read(answer("other", "Provider words."))).toContain(
+    "rejected the request (HTTP 424)",
+  );
+});

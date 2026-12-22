@@ -1167,6 +1167,9 @@ export function createPrivateLocalModelSource(
             message.stopReason === "error" &&
             modelFailure?.message === message &&
             modelFailure.retryable,
+          // The person's own key or subscription; Fungi credit is held and
+          // charged per request, so it is not spent twice for one answer.
+          retryAfterLimit: selected.provider !== "fungi",
           retryAfterMs: (message: AssistantMessage) =>
             modelFailure?.message === message &&
             modelFailure.rejection?.code === "rate-limit"
@@ -1216,6 +1219,7 @@ export function createPrivateLocalModelSource(
                 upstream: upstream ?? partial,
                 rejection: provider.rejection(upstream),
                 network: provider.networkFailure(),
+                cost: provider.callCost(),
               };
               const message =
                 cause === undefined || evidence.refusal !== undefined

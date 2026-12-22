@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -105,8 +106,14 @@ test.skipIf(process.platform !== "linux")(
         throw new Error("Fixture service did not register");
       expect(record.pid).toBe(pid);
       const base = `${record.baseUrl}/service/${record.serviceId}`;
+      let phase = "seeding";
       async function call(path: string, payload?: FixtureRequest) {
-        let options: RequestInit = { signal: AbortSignal.timeout(2_000) };
+        const started = performance.now();
+        const deadline = AbortSignal.timeout(2_000);
+        const method = payload === undefined ? "GET" : "POST";
+        const request = `Fixture ${phase} ${method} ${path}`;
+        let status: number | undefined;
+        let options: RequestInit = { signal: deadline };
         if (payload !== undefined)
           options = {
             ...options,
@@ -114,9 +121,17 @@ test.skipIf(process.platform !== "linux")(
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           };
-        const response = await fetch(`${base}${path}`, options);
-        expect(response.ok, await response.clone().text()).toBe(true);
-        return response.status === 204 ? undefined : response.json();
+        try {
+          const response = await fetch(`${base}${path}`, options);
+          status = response.status;
+          expect(response.ok, await response.clone().text()).toBe(true);
+          return response.status === 204 ? undefined : await response.json();
+        } catch (cause) {
+          throw new Error(
+            `${request} failed after ${String(Math.round(performance.now() - started))} ms (deadline ${deadline.aborted ? "expired" : "pending"}, HTTP ${status === undefined ? "not received" : String(status)})`,
+            { cause },
+          );
+        }
       }
       const selections: z.infer<typeof selectedSchema>[] = [];
       const projects: [string, string] = [
@@ -174,7 +189,9 @@ test.skipIf(process.platform !== "linux")(
           counts = await databaseFds(pid, paths);
         expect(counts).toEqual([1, 1]);
       };
+      let batches = 0;
       const readBatch = async () => {
+        phase = `read batch ${String(++batches)}`;
         await Promise.all(
           selections.map(async (selected, index) => {
             const invocationRoot = projects[index];
@@ -206,6 +223,7 @@ test.skipIf(process.platform !== "linux")(
         await expectReadersClosed();
         expect(await databaseFds(pid, sidecars)).toEqual([1, 1]);
       };
+      phase = "roster warm-up";
       const manager = createPrivateLocalServiceManager({
         directory,
         executionPath: "/usr/bin:/bin",
@@ -215,14 +233,23 @@ test.skipIf(process.platform !== "linux")(
       // Its connection closes before the refresh publishes the roster, so wait
       // for that first publication before exercising concurrent reads.
       for (const [index, selected] of selections.entries()) {
-        const connection = await manager.connect(
-          {
-            invocationRoot: projects[index] ?? root,
-            databasePath: selected.databasePath,
-            sessionId: selected.sessionId,
-          },
-          { signal: AbortSignal.timeout(2_000) },
-        );
+        const connection = await manager
+          .connect(
+            {
+              invocationRoot: projects[index] ?? root,
+              databasePath: selected.databasePath,
+              sessionId: selected.sessionId,
+            },
+            { signal: AbortSignal.timeout(2_000) },
+          )
+          .catch((cause: unknown) => {
+            throw new Error(
+              `Fixture roster connection ${String(index + 1)} failed`,
+              {
+                cause,
+              },
+            );
+          });
         try {
           const watch = await connection.session.watch();
           try {
@@ -242,14 +269,21 @@ test.skipIf(process.platform !== "linux")(
         }
       }
       for (let batch = 0; batch < 13; batch++) await readBatch();
-      const connection = await manager.connect(
-        {
-          invocationRoot: projects[0],
-          databasePath: paths[0],
-          sessionId: selections[0]?.sessionId,
-        },
-        { signal: AbortSignal.timeout(2_000) },
-      );
+      phase = "watch update";
+      const connection = await manager
+        .connect(
+          {
+            invocationRoot: projects[0],
+            databasePath: paths[0],
+            sessionId: selections[0]?.sessionId,
+          },
+          { signal: AbortSignal.timeout(2_000) },
+        )
+        .catch((cause: unknown) => {
+          throw new Error("Fixture watched-session connection failed", {
+            cause,
+          });
+        });
       try {
         const watch = await Promise.race([
           connection.session.watch(),
@@ -289,6 +323,7 @@ test.skipIf(process.platform !== "linux")(
       const lockedPath = paths[1];
       if (lockedPath === undefined)
         throw new Error("Missing second fixture store");
+      phase = "exclusive lock discovery";
       const blocker = new DatabaseSync(lockedPath);
       try {
         blocker.exec("BEGIN EXCLUSIVE");
@@ -301,6 +336,7 @@ test.skipIf(process.platform !== "linux")(
         blocker.exec("ROLLBACK");
         blocker.close();
       }
+      phase = "corrupt store discovery";
       const corruptPath = join(
         projects[0],
         ".fungi",
@@ -319,6 +355,7 @@ test.skipIf(process.platform !== "linux")(
       ]);
       await rm(join(corruptPath, ".."), { recursive: true });
 
+      phase = "cancelled discovery";
       const controller = new AbortController();
       controller.abort(new Error("Fixture cancelled discovery"));
       await assert.rejects(
@@ -335,6 +372,11 @@ test.skipIf(process.platform !== "linux")(
       });
       await assert.rejects(cancelled, /Fixture cancelled discovery/u);
       await readBatch();
+      phase = "failure context";
+      await assert.rejects(
+        call("/fixture-missing-request"),
+        /Fixture .*GET \/fixture-missing-request failed/u,
+      );
     } finally {
       // This child was created here; the current service's ordinary stop is SIGTERM.
       child.kill("SIGTERM");

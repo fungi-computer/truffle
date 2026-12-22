@@ -1,5 +1,6 @@
 import { ShiitakeError } from "@fungi.computer/session-wire";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { Option, Schema } from "effect";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import {
   isRetryableProviderRejection,
@@ -20,7 +21,26 @@ export type ModelFailureInput = Readonly<{
   upstream?: AssistantMessage | undefined;
   rejection?: ProviderRejection | undefined;
   network?: "dns" | "offline" | "refused" | undefined;
+  /** The Hub's own sentence for a failed call that cost credit, or may have. */
+  cost?: string | undefined;
 }>;
+
+/** The Hub's typed answer to a failed call that is not to be sent again unasked. */
+const decodeFailedCallCost = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({
+        code: Schema.Literals(["usage_unknown", "failed_and_charged"]),
+        message: Schema.String,
+      }),
+    }),
+  ),
+);
+async function failedCallCost(response: Response): Promise<string | undefined> {
+  if (response.status !== 424) return undefined;
+  const decoded = decodeFailedCallCost(await response.clone().text());
+  return Option.isSome(decoded) ? decoded.value.error.message : undefined;
+}
 
 /** Local retries only a typed transient, never cancellation or a turn refusal. */
 export function modelFailureRetryable(failure: ModelFailureInput): boolean {
@@ -42,6 +62,7 @@ export function modelFailureMessage(
     return failure.refusal instanceof ShiitakeError
       ? failure.refusal.message
       : `${failure.refusal.category}: ${failure.refusal.message}`;
+  if (failure.cost !== undefined) return failure.cost;
   if (failure.network !== undefined) {
     const reason = {
       dns: "DNS lookup failed",
@@ -89,14 +110,18 @@ export function observeLocalProviderStatus(
   options?: Parameters<typeof observeProviderStatus>[0],
 ) {
   let network: ModelFailureInput["network"];
+  let cost: ModelFailureInput["cost"];
   const upstream = options?.fetch ?? globalThis.fetch;
   const request = async (
     input: Parameters<typeof fetch>[0],
     init?: Parameters<typeof fetch>[1],
   ): Promise<Response> => {
     network = undefined;
+    cost = undefined;
     try {
-      return await upstream(input, init);
+      const response = await upstream(input, init);
+      cost = await failedCallCost(response);
+      return response;
     } catch (cause) {
       let current = cause;
       for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
@@ -128,5 +153,6 @@ export function observeLocalProviderStatus(
       fetch: Object.assign(request, upstream),
     }),
     networkFailure: () => network,
+    callCost: () => cost,
   };
 }

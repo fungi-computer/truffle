@@ -1,3 +1,4 @@
+import { LocalSandboxUnavailable } from "./private-local-containment.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -319,6 +320,22 @@ export class ComputerdNodeError extends Error {
     );
     this.name = "ComputerdNodeError";
   }
+}
+
+/** Only owned diagnostic tags cross stdout; exception text stays private. */
+export function computerStartupFailure(cause: unknown) {
+  if (cause instanceof ComputerdNodeError)
+    return { kind: "no_runtime", reason: "node" } as const;
+  if (cause instanceof LocalSandboxUnavailable) {
+    const reasons = {
+      install: "sandbox-install",
+      unsupported: "sandbox-platform",
+      folder: "sandbox-folder",
+      "startup-refused": "sandbox-start",
+    } as const;
+    return { kind: "no_runtime", reason: reasons[cause.reason.kind] } as const;
+  }
+  return { kind: "no_runtime", reason: "runtime" } as const;
 }
 
 /**
