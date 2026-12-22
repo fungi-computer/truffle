@@ -8,11 +8,23 @@ import {
 import { runPrivateLocalService } from "../../src/private-local-service-listener.js";
 import { runPrivateLocalServiceProcess } from "../../src/private-local-service-supervisor.js";
 import { runLocalServiceWorker } from "../../src/private-local-service-worker-host.js";
+import { cutEvidenceWrite } from "./watchdog-cut-write.js";
 import { createPrivateLocalModelSource } from "../../src/private-local-runtime-host.js";
 
 const directory = process.argv[2];
 if (directory === undefined) throw new Error("Missing fixture directory");
 if (isMainThread) {
+  // Tests of what the evidence says hold the capture deadline, so a slow disk
+  // cannot decide their result. The real deadline has its own tests.
+  if (process.env.FIXTURE_HOLD_CAPTURE_DEADLINE !== undefined) {
+    const schedule = globalThis.setTimeout;
+    Object.assign(globalThis, {
+      setTimeout: (handler: () => void, ms: number) =>
+        schedule(ms === 200 ? () => undefined : handler, ms),
+    });
+  }
+  if (process.env.FIXTURE_CUT_TEXT !== undefined)
+    await cutEvidenceWrite(directory, process.env.FIXTURE_CUT_TEXT);
   const heartbeat = new SharedArrayBuffer(24);
   const worker = new Worker(new URL(import.meta.url), {
     argv: [directory],

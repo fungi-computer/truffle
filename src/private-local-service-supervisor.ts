@@ -5,9 +5,10 @@ import {
 import { Worker } from "node:worker_threads";
 import { Buffer } from "node:buffer";
 import { constants } from "node:fs";
-import { open, readdir, type FileHandle } from "node:fs/promises";
+import { lstat, open, readdir, type FileHandle } from "node:fs/promises";
 import { totalmem } from "node:os";
 import { join } from "node:path";
+import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
 import { privateLocalServiceVersion } from "./private-local-service-discovery.js";
 import { createLocalFailureLogger } from "./log-event.js";
@@ -67,17 +68,23 @@ async function privateFile(file: FileHandle, maxBytes: number): Promise<void> {
     throw new Error("Watchdog evidence is not a bounded private regular file");
 }
 
-/** Fixed owned files; completion is bounded by the independent exit timer. */
+/**
+ * Fixed owned files, each replaced by rename: an exit at any moment leaves the
+ * last complete record or none. The flush follows the rename so a stuck disk
+ * cannot hide the record; the independent exit timer bounds both.
+ */
 async function writePrivateEvidence(path: string, text: string): Promise<void> {
-  const file = await open(
-    path,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW,
-    0o600,
-  );
+  const current = await lstat(path).catch((cause: unknown) => {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      return undefined;
+    throw cause;
+  });
+  // The atomic writer follows links; evidence must never leave its directory.
+  if (current !== undefined && !current.isFile())
+    throw new Error("Watchdog evidence path is not a regular file");
+  await writeFileAtomic(path, text, { mode: 0o600, fsync: false });
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    await privateFile(file, serviceTraceFileBytes);
-    await file.truncate(0);
-    await file.writeFile(text, "utf8");
     await file.sync();
   } finally {
     await file.close();

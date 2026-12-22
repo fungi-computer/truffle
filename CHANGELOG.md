@@ -1,5 +1,13 @@
 # @fungi.computer/truffle
 
+## 0.26.11
+
+### Patch Changes
+
+- Changes since 0.26.10:
+
+  - fix(local): never leave a half-written stall incident record
+
 ## 0.26.10
 
 ### Patch Changes

@@ -17,6 +17,7 @@ import { z } from "zod";
 import { readServiceRecord } from "../src/private-local-service-discovery.js";
 
 const fixture = new URL("./fixtures/watchdog-service.ts", import.meta.url);
+const heldDeadline = { FIXTURE_HOLD_CAPTURE_DEADLINE: "1" };
 async function start(directory: string, environment: NodeJS.ProcessEnv = {}) {
   const child = spawn([process.execPath, fixture.pathname, directory], {
     env: { ...process.env, ...environment, HOME: directory },
@@ -148,7 +149,7 @@ test("an endless service-loop stall preserves typed evidence and exits without a
         await restarted.child.exited;
       }
     }
-  });
+  }, heldDeadline);
 }, 30_000);
 
 test("sustained runaway RSS preserves evidence and exits with the distinct restart code", async () => {
@@ -161,6 +162,7 @@ test("sustained runaway RSS preserves evidence and exits with the distinct resta
   const child = spawn([process.execPath, fixture.pathname, directory], {
     env: {
       ...process.env,
+      ...heldDeadline,
       HOME: directory,
       FIXTURE_RSS_LIMIT_BYTES: String(limit),
     },
@@ -246,8 +248,47 @@ test("failed evidence writes stay typed and cannot strand a stalled service", as
         ),
       );
     expect(evidence.capture.state).toBe("failed");
-  });
+  }, heldDeadline);
 }, 20_000);
+
+// An exit can land in the middle of any evidence write. Each file must then be
+// the last complete record or absent, never part of one.
+test.each([
+  ["the stream copy", "raw-fixture-marker", false],
+  ["the final record", '"state":"captured"', true],
+])(
+  "an exit during %s leaves no partial evidence",
+  async (_label, text, streamCopied) => {
+    await withService(
+      async (service, directory) => {
+        await stall(service);
+        const files = await readdir(directory);
+        expect(files).toContain("evidence-write.cut");
+        z.object({
+          reason: z.literal("event-loop-stall"),
+          capture: z.strictObject({ state: z.literal("pending") }),
+        }).parse(
+          JSON.parse(
+            await readFile(join(directory, "watchdog-exit.json"), "utf8"),
+          ),
+        );
+        expect(files.includes("watchdog-stream.jsonl")).toBe(streamCopied);
+        if (streamCopied)
+          expect(
+            await readFile(join(directory, "watchdog-stream.jsonl"), "utf8"),
+          ).toBe(
+            await readFile(join(directory, "service-stream.jsonl"), "utf8"),
+          );
+        // The interrupted writer leaves no temporary file behind.
+        expect(
+          files.filter((name) => /^watchdog-.*\.\d+$/u.test(name)),
+        ).toEqual([]);
+      },
+      { ...heldDeadline, FIXTURE_CUT_TEXT: text },
+    );
+  },
+  20_000,
+);
 
 test("the built service worker preserves host autoload protection and the service PID", async () => {
   const area = await mkdtemp(join(tmpdir(), "fungi-watchdog-built-"));

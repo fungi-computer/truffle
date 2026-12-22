@@ -202,12 +202,14 @@ into `watchdog-stream.jsonl`, flush the files, and record whether capture
 succeeded, was empty, or failed within the 200 ms window. A `pending` manifest
 means capture was incomplete when the process exited; it does not promise a
 durable snapshot. A failed or stuck filesystem may leave no evidence at all.
-Incident files are replaced in place, so an interrupted capture can be partial.
-Normal logging after a restart does not overwrite that snapshot. The next
-watchdog incident replaces the two fixed incident files, so incident storage is
-bounded too. A failed capture cannot prevent process exit and is never reported
-as a successful snapshot. This is stream evidence, not a heap snapshot or a fix
-for the unresolved string-growth cause.
+Each incident file is replaced by rename, so an interrupted capture leaves the
+last complete file or none, never part of one. While the manifest says
+`pending`, a stream file beside it may belong to an earlier incident. Normal
+logging after a restart does not overwrite that snapshot. The next watchdog
+incident replaces the two fixed incident files, so incident storage is bounded
+too. A failed capture cannot prevent process exit and is never reported as a
+successful snapshot. This is stream evidence, not a heap snapshot or a fix for
+the unresolved string-growth cause.
 
 The same main-thread watchdog bounds memory. It samples process RSS about once a
 second; when RSS stays above `rssLimitBytes` for `rssSustainMs` (defaults: the
