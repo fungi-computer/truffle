@@ -1,5 +1,42 @@
 # @fungi.computer/truffle
 
+## 0.27.1
+
+### Patch Changes
+
+- Changes since 0.27.0:
+
+  - fix(agents): preserve approval channel labels and origin proofs
+  - fix(session-wire): do not read an unknown state of a chat's work as idle
+  - fix(agent): keep pre-update work origins unknown
+  - fix(truffle): list a Computer in an unknown state as unknown
+  - fix(grove): tell a closed seller from a removed App by its kind
+  - fix(agar): read answers of a later host without the fields we do not know
+  - fix(agent): retain host provenance across durable work
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.49.4
+  - @fungi.computer/approvals@0.6.12
+  - @fungi.computer/carrier@0.5.1
+  - @fungi.computer/knapsack@0.6.4
+  - @fungi.computer/mycelium@0.6.35
+  - @fungi.computer/session-wire@0.0.83
+  - @fungi.computer/shiitake-extensions@0.17.90
+  - @fungi.computer/shiitake@0.28.1
+  - @fungi.computer/veil@0.14.17
+  - @fungi.computer/nacre@0.19.4
+  - @fungi.computer/seam@0.2.30
+  - @fungi.computer/graft@0.3.82
+  - @fungi.computer/zookeeper@0.1.87
+
 ## 0.27.0
 
 ### Minor Changes

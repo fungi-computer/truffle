@@ -1525,7 +1525,7 @@ export function createLocalServiceOwners(
           const { activity } = await owner
             .getSession(row.sessionId)
             .read({ limit: 1 });
-          if (activity.queue.state !== "idle")
+          if ("commandId" in activity.queue)
             return {
               sessionId: row.sessionId,
               commandId: activity.queue.commandId,

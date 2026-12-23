@@ -50,6 +50,25 @@ it("exchanges the login only at its trusted Hub and emits only the Git protocol,
     /^username=fungi\npassword=fgit_[a-f0-9]{64}\npassword_expiry_utc=\d+\n\n$/u,
   );
 });
+it("reads a later Hub's credential with a field it does not know, and refuses one that lacks a field", async () => {
+  const { run, stdout, fetcher } = fixture();
+  const credential = {
+    remote,
+    capability,
+    permission: "write",
+    expiresAt: Date.now() + 305_000,
+  };
+  fetcher.mockImplementation(() =>
+    Promise.resolve(Response.json({ ...credential, later: "secret" })),
+  );
+  await run();
+  expect(stdout.write).toHaveBeenCalledOnce();
+  expect(stdout.write.mock.calls[0]?.[0]).not.toContain("secret");
+  fetcher.mockImplementation(() =>
+    Promise.resolve(Response.json({ ...credential, permission: undefined })),
+  );
+  await expect(run()).rejects.toThrow("Tracker Git unavailable.");
+});
 it("never gives a capability to a different host or repository and never caches store/erase", async () => {
   const { run, stdout, access } = fixture();
   await run(request.replace("publisher.test", "attacker.test"));

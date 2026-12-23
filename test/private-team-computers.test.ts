@@ -26,13 +26,18 @@ type FakeComputerReply =
       computers: readonly { computerId: string; name: string }[];
       nextOffset: number | null;
     }>
-  | Readonly<{ state: string; position?: number }>
+  | Readonly<{ state: string; position?: number; later?: boolean }>
   | Readonly<{
       kind: string;
+      later?: boolean;
       requestId?: string;
       computer?: { computerId: string; name: string; size: string };
     }>
-  | Readonly<{ unitsPerUsd: number | string; hourly: Record<string, number> }>;
+  | Readonly<{
+      unitsPerUsd: number | string;
+      hourly: Record<string, number>;
+      later?: number;
+    }>;
 const endpoint = "https://hub.test/api/teams/team-1/mcp";
 async function withHub(
   run: (options: { credentialPath: string; fetch: FetchLike }) => Promise<void>,
@@ -163,6 +168,39 @@ it("follows empty scoped directory pages and reads all four real states without 
       return { state: "starting" };
     },
   );
+});
+
+it("lists a Computer in a state it does not know as unknown, never as running", async () => {
+  let cedar: FakeComputerReply = { state: "hibernating", later: true };
+  const hub = (code: string): FakeComputerReply => {
+    if (code.includes("computers.list"))
+      return {
+        computers: [
+          { computerId: "a", name: "cedar" },
+          { computerId: "b", name: "birch" },
+        ],
+        nextOffset: null,
+      };
+    return code.includes('"a"') ? cedar : { state: "sleeping" };
+  };
+  await withHub(async (options) => {
+    expect(await listPrivateTeamComputers(endpoint, options)).toEqual([
+      { computerId: "a", name: "cedar", state: "unknown" },
+      { computerId: "b", name: "birch", state: "sleeping" },
+    ]);
+    // It is not taken for a start that worked.
+    await expect(
+      startPrivateTeamComputer(endpoint, "cedar", {
+        ...options,
+        onState: () => undefined,
+      }),
+    ).rejects.toThrow("did not confirm that the Computer started");
+    // A state it knows still needs its fields.
+    cedar = { state: "queued" };
+    await expect(listPrivateTeamComputers(endpoint, options)).rejects.toThrow(
+      "invalid Computer response",
+    );
+  }, hub);
 });
 
 it("reports changing queue positions while one start waits, then confirms running", async () => {
@@ -397,7 +435,8 @@ it("describes one Computer by name or id with its real state and never starts it
           ],
           nextOffset: null,
         };
-      return { state: "sleeping" };
+      // A later Hub says more; this client drops it.
+      return { state: "sleeping", later: true };
     },
   );
 });
@@ -471,7 +510,7 @@ it("stops the Computer a name selects through the control door and returns the H
           computers: [{ computerId: "a", name: "cedar" }],
           nextOffset: null,
         };
-      return { kind: "stopped" };
+      return { kind: "stopped", later: true };
     },
   );
 });
@@ -503,7 +542,10 @@ it("deletes by the confirmed id with the confirmed name as the handle, without r
     },
     (code) => {
       codes.push(code);
-      return { kind: code.includes('"b"') ? "mismatch" : "deleted" };
+      return {
+        kind: code.includes('"b"') ? "mismatch" : "deleted",
+        later: true,
+      };
     },
   );
 });
@@ -523,7 +565,8 @@ it("reads each size's hourly price from the Hub, and nothing from a host without
     },
     (code) => {
       codes.push(code);
-      return prices;
+      // A later Hub says more; this client drops it.
+      return { ...prices, later: 1, hourly: { ...prices.hourly, huge: 9_000 } };
     },
   );
   // An Oyster or an older Hub has no prices operation: the call fails there.

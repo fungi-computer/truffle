@@ -196,6 +196,38 @@ it("balance reads the selected Team's credit for an authorized member", async ()
   expect(text).toBe("Available $12.00 (purchased $12.50, reserved $0.50).\n");
 });
 
+it("balance reads a later Hub's credit, and refuses one that lacks a figure", async () => {
+  await signIn();
+  const included = {
+    granted: usd("100000"),
+    remaining: usd("40000"),
+    expiresAt: 1,
+  };
+  const credit = {
+    balance: usd("0"),
+    included,
+    reserved: usd("0"),
+    available: usd("40000"),
+  };
+  const balance = (answer: Readonly<Record<string, z.core.util.JSONType>>) =>
+    runFungiAccountCommand(
+      { action: "balance" },
+      {
+        json: true,
+        stdout,
+        credentialPath,
+        fetch: hub((teamId) =>
+          Response.json({ teamId, ...credit, included: answer }),
+        ).fetch,
+      },
+    );
+  await balance({ ...included, later: true });
+  expect(JSON.parse(output[0] ?? "")).toMatchObject({ credit });
+  expect(output[0]).not.toContain("later");
+  const { granted, expiresAt } = included;
+  await expect(balance({ granted, expiresAt })).rejects.toThrow();
+});
+
 it("balance maps each Hub refusal to a typed absence", async () => {
   await signIn();
   for (const status of [401, 403, 404]) {

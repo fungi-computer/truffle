@@ -7,7 +7,7 @@ const fields = z.object({
   host: z.string().min(1),
   path: z.string().min(1),
 });
-const lease = z.strictObject({
+const lease = z.object({
   remote: z.url({ protocol: /^https$/ }),
   capability: z.string().regex(/^fgit_[0-9a-f]{64}$/u),
   expiresAt: z.number().int().positive(),

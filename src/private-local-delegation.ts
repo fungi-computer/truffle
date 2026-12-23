@@ -21,6 +21,7 @@ import { AgentArchiveRefused } from "@fungi.computer/shiitake/agent-control";
 import {
   agentDelegationRequestKey,
   createFleetDelegation,
+  delegationWorkMeta,
   delegationProvenance,
   delegationReplyMeta,
   delegationSendMeta,
@@ -353,9 +354,13 @@ export function createPrivateLocalDelegation(
         destination.sessionId !== mail.from.sessionId
       )
         throw new Error("Local delegated work must reply to its sender");
-      return input.accept(mail, mail.meta);
+      const meta = delegationWorkMeta(mail.meta);
+      return input.accept({ ...mail, meta }, meta);
     }
-    if (isOneWayAncestorNotice(mail)) return input.accept(mail, mail.meta);
+    if (isOneWayAncestorNotice(mail)) {
+      const meta = delegationWorkMeta(mail.meta);
+      return input.accept({ ...mail, meta }, meta);
+    }
     if (mail.reply?.outcome === "accepted") {
       const receipt = fleet.recordAcceptedNotice(mail);
       if (receipt === undefined)

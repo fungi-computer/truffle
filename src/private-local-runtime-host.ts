@@ -1,3 +1,7 @@
+import {
+  FungiMessageMetaSchema,
+  mergeWorkMetadata,
+} from "@fungi.computer/agar/agents";
 import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
 import type { OutstandingDelegation } from "@fungi.computer/shiitake/fleet";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
@@ -2389,6 +2393,7 @@ export async function openPrivateLocalRuntimeHost(
     );
     const hostOptions = {
       store,
+      meta: { schema: FungiMessageMetaSchema, mergeWork: mergeWorkMetadata },
       runtime: runtime.runtime,
       extensions: localTools.extensions,
       model: modelSource,

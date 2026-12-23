@@ -92,7 +92,7 @@ it("admits an addressed one-way ancestor notice as ordinary work, not a reply", 
       });
     },
   });
-  const notice: BirdDogMail = {
+  const notice = {
     key: "worker-to-parent",
     from: child,
     to: parent,
@@ -102,12 +102,14 @@ it("admits an addressed one-way ancestor notice as ordinary work, not a reply", 
     meta: {
       delegation: { ancestors: [parent.agentId, child.agentId], maxDepth: 8 },
     },
-  };
+  } satisfies BirdDogMail;
   try {
     await expect(delegation.receive(notice)).resolves.toMatchObject({
       commandId: "notice-command",
     });
-    expect(accepted).toEqual([notice]);
+    expect(accepted).toEqual([
+      { ...notice, meta: { ...notice.meta, workOrigin: { kind: "unknown" } } },
+    ]);
     const mailed: BirdDogMail[] = [];
     const room = await openMail(database, {
       deliver: (mail) => {

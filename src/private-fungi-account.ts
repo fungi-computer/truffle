@@ -1725,7 +1725,7 @@ const teamBalanceSchema = z.object({
   teamId: z.string().min(1).max(256),
   balance: moneySnapshotSchema,
   included: z
-    .strictObject({
+    .object({
       granted: moneySnapshotSchema,
       remaining: moneySnapshotSchema,
       expiresAt: z.number().int().nonnegative(),

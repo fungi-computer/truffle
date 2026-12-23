@@ -9,20 +9,38 @@ import {
   fungiMcpTeamEndpoint,
 } from "./private-fungi-account.js";
 
-const stateSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.enum(["running", "starting"]) }),
-  z.strictObject({
+// The Hub is often newer than this client: fields it does not know are dropped,
+// and a state it does not know is "unknown", so one such Computer does not hide
+// the others in a list.
+const knownStateSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.enum(["running", "starting"]) }),
+  z.object({
     state: z.literal("sleeping"),
     reason: z.string().min(1).max(1_024).exactOptional(),
   }),
-  z.strictObject({
+  z.object({
     state: z.literal("start_failed"),
     reason: z.string().min(1).max(1_024).exactOptional(),
   }),
-  z.strictObject({
+  z.object({
     state: z.literal("queued"),
     position: z.number().int().positive(),
   }),
+]);
+const stateSchema = z.union([
+  knownStateSchema,
+  z
+    .object({
+      state: z
+        .string()
+        .refine(
+          (state) =>
+            !knownStateSchema.options.some(
+              (option) => option.shape.state.safeParse(state).success,
+            ),
+        ),
+    })
+    .transform(() => ({ state: "unknown" as const })),
 ]);
 /** A terminal start observation must report its cause instead of polling forever. */
 function throwStartFailure(state: z.output<typeof stateSchema>): void {
@@ -42,12 +60,12 @@ const computerSchema = z.looseObject({
 });
 const sizeSchema = z.enum(["small", "default", "large"]);
 const stopSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("stopped") }),
-  z.strictObject({ kind: z.enum(["denied", "busy", "uncertain"]) }),
+  z.object({ kind: z.literal("stopped") }),
+  z.object({ kind: z.enum(["denied", "busy", "uncertain"]) }),
 ]);
 const deletionSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("deleted") }),
-  z.strictObject({
+  z.object({ kind: z.literal("deleted") }),
+  z.object({
     kind: z.enum(["denied", "mismatch", "unsupported", "uncertain"]),
   }),
 ]);
@@ -274,6 +292,9 @@ export async function startPrivateTeamComputer(
         { ...options, signal },
       );
       throwStartFailure(state);
+      // The start is answered, and nothing here can tell when this state ends.
+      if (watching && state.state === "unknown")
+        throw new Error("The Hub did not confirm that the Computer started.");
       options.onState(state);
       if (watching && state.state === "running") return computer;
     }
@@ -475,9 +496,9 @@ export async function deletePrivateTeamComputer(
   };
 }
 
-const pricesSchema = z.strictObject({
+const pricesSchema = z.object({
   unitsPerUsd: z.number().int().positive(),
-  hourly: z.strictObject({
+  hourly: z.object({
     small: z.number().int().nonnegative(),
     default: z.number().int().nonnegative(),
     large: z.number().int().nonnegative(),

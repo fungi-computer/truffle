@@ -1,3 +1,9 @@
+import { messageWorkOrigin } from "@fungi.computer/agar/agents";
+import {
+  createFleetCorrespondence,
+  type AgentGrant,
+} from "@fungi.computer/shiitake/fleet";
+import type { Json } from "@fungi.computer/session-wire/extensions";
 import { expect, it, vi } from "vitest";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
 import type { CommandSettlement } from "@fungi.computer/session-wire";
@@ -130,6 +136,114 @@ it.each([false, true])(
       await delegation.close();
       fixture.close();
       vi.useRealTimers();
+    }
+  },
+);
+
+it.each(["old", "member", "outside", "unknown"] as const)(
+  "keeps Local mail provenance at its admission boundary: %s",
+  async (cause) => {
+    const receiverStore = createNativeSqliteOwnerFixture();
+    const senderStore = createNativeSqliteOwnerFixture();
+    let received: Json | undefined;
+    let receivedMail: BirdDogMail | undefined;
+    const outsideOrigin = {
+      kind: "outside",
+      sources: [
+        {
+          sessionId: "visitor-session",
+          bindingId: "visitor-binding",
+          provider: "web",
+        },
+      ],
+    };
+    const receiver = createPrivateLocalDelegation({
+      agentId: "recipient",
+      storage: receiverStore.owner,
+      directory: {
+        list: () =>
+          Promise.resolve([
+            { agentId: "sender", name: "Fixture sender" },
+            { agentId: "recipient", name: "Fixture recipient" },
+          ]),
+        open: () => Promise.reject(new Error("No borrow expected")),
+      },
+      routing: {
+        deliver: () => Promise.reject(new Error("No outgoing mail expected")),
+        readSettlement: () => Promise.resolve(undefined),
+      },
+      accept: (mail, meta) => {
+        receivedMail = mail;
+        received = meta;
+        return Promise.resolve({
+          status: "accepted",
+          commandId: "recipient-work",
+        });
+      },
+    });
+    try {
+      if (cause === "old") {
+        await receiver.receive({
+          key: "old-mail",
+          from: {
+            kind: "agent",
+            agentId: "sender",
+            sessionId: "sender-session",
+          },
+          to: {
+            kind: "agent",
+            agentId: "recipient",
+            sessionId: "recipient-session",
+          },
+          replyTo: [
+            { kind: "agent", agentId: "sender", sessionId: "sender-session" },
+          ],
+          content: "Controlled older mail",
+          createdAt: 1,
+        });
+      } else {
+        const producer = createFleetCorrespondence({
+          storage: senderStore.owner,
+          open: () => Promise.reject(new Error("Already addressed")),
+          deliver: (mail) => receiver.receive(mail),
+        });
+        let authority: AgentGrant = {
+          agents: ["sender", "recipient"],
+          actions: ["delegate"],
+          expiresAt: Date.now() + 60_000,
+          provenance: {
+            actor: "sender",
+            session: { agentId: "sender", sessionId: "sender-session" },
+          },
+        };
+        if (cause !== "member")
+          authority = {
+            ...authority,
+            meta: {
+              workOrigin:
+                cause === "outside" ? outsideOrigin : { kind: "unknown" },
+            },
+          };
+        await producer.start(authority, {
+          requestId: "current-mail",
+          agentId: "recipient",
+          sessionId: "recipient-session",
+          text: "Controlled current mail",
+        });
+      }
+      expect(messageWorkOrigin(received)).toEqual(
+        cause === "member"
+          ? undefined
+          : cause === "outside"
+            ? outsideOrigin
+            : { kind: "unknown" },
+      );
+      // The runtime reads the steer flag from the admitted envelope too.
+      expect(receivedMail?.meta).toEqual(received);
+    } finally {
+      await receiver.close();
+      receiverStore.close();
+      senderStore.close();
     }
   },
 );

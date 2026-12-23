@@ -8,6 +8,7 @@ import {
 } from "@fungi.computer/shiitake/agent-control";
 import { DatabaseSync } from "node:sqlite";
 import { FungiMessageMetaSchema } from "@fungi.computer/agar/agents";
+import { delegationWorkMeta } from "@fungi.computer/shiitake/fleet";
 import { expect, it } from "vitest";
 import { memoryHost, fauxModelSource } from "@fungi.computer/shiitake/testing";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
@@ -107,10 +108,9 @@ it.each<{
           mail: import("@fungi.computer/bird-dog").BirdDogMail,
         ) => {
           deliveries += 1;
-          const agent =
-            mail.meta === undefined
-              ? target.agent
-              : target.agent.withMeta(mail.meta);
+          // The real recipient normalizes the transport origin before admission.
+          const meta = delegationWorkMeta(mail.meta);
+          const agent = target.agent.withMeta(meta);
           if (mail.to.sessionId === undefined)
             throw new Error("Local follow-up mail must name its Session");
           const accepted = await agent
@@ -119,8 +119,7 @@ it.each<{
               requestId: mail.key,
               // A steer travels as mail like a follow-up; its meta names it.
               delivery:
-                FungiMessageMetaSchema.safeParse(mail.meta).data?.delegation
-                  ?.steer === true
+                FungiMessageMetaSchema.parse(meta).delegation?.steer === true
                   ? "steer"
                   : "followUp",
             });
