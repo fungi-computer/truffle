@@ -12,6 +12,12 @@ export const thinkingLevelSchema = z.enum([
 ]);
 const upstreamSchema = z.string().min(3).max(512);
 const hostedIdentitySchema = z.object({ upstream: upstreamSchema });
+const tokenCostSchema = z.object({
+  input: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  cacheRead: z.number().nonnegative(),
+  cacheWrite: z.number().nonnegative(),
+});
 const catalogSchema = z.object({
   object: z.literal("list"),
   data: z
@@ -26,11 +32,15 @@ const catalogSchema = z.object({
         reasoning_levels: z.array(thinkingLevelSchema).max(6),
         input: z.array(z.literal("text")).length(1),
         default: z.boolean(),
-        cost: z.object({
-          input: z.number().nonnegative(),
-          output: z.number().nonnegative(),
-          cacheRead: z.number().nonnegative(),
-          cacheWrite: z.number().nonnegative(),
+        cost: tokenCostSchema.extend({
+          tiers: z
+            .array(
+              tokenCostSchema.extend({
+                inputTokensAbove: z.number().int().positive(),
+              }),
+            )
+            .max(8)
+            .optional(),
         }),
       }),
     )

@@ -103,11 +103,19 @@ export function createPrivateLocalServiceShutdown(input: {
     finishing ??= (async () => {
       // Keep discovery and the lease until owners settle. The process owner
       // bounds this whole sequence, including a hung owner or listener.
+      const failures: unknown[] = [];
+      // Retain every failure until discovery and ownership have been released.
+      const collectFailure = async (work: Promise<void>) => {
+        for (const result of await Promise.allSettled([work]))
+          if (result.status === "rejected") failures.push(result.reason);
+      };
       phase = "owners";
-      draining ??= input.closeOwners();
-      await draining;
+      draining ??= Promise.resolve().then(() => input.closeOwners());
+      await collectFailure(draining);
+      // A settled failure still ends this service. Close its listener and
+      // release discovery/ownership without pretending its owners drained.
       phase = "listener";
-      await input.closeServer();
+      await collectFailure(Promise.resolve().then(() => input.closeServer()));
       // Stop diagnostics before releasing ownership. Its resource latches I/O
       // faults and disables writes; a diagnostic fault cannot strand a service
       // registration/lease or make normal shutdown reject.
@@ -119,14 +127,14 @@ export function createPrivateLocalServiceShutdown(input: {
         // against an unexpected disposal callback failure as well.
         reportFailure("service-log.dispose", cause);
       }
-      try {
-        phase = "record";
-        await input.removeRecord();
-      } finally {
-        phase = "lease";
-        await input.releaseOwner();
-      }
+      phase = "record";
+      await collectFailure(Promise.resolve().then(() => input.removeRecord()));
+      phase = "lease";
+      await collectFailure(Promise.resolve().then(() => input.releaseOwner()));
       phase = "closed";
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1)
+        throw new AggregateError(failures, "Local service failed to close");
     })();
     return finishing;
   };

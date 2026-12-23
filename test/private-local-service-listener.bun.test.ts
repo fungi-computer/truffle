@@ -21,12 +21,17 @@ import type { SessionSnapshot } from "@fungi.computer/session-wire";
 
 import {
   handshake,
+  acquireServiceLock,
+  removeOwnedServiceRecord,
+  recordPath,
+  privateLocalServiceProtocol,
   selectedSchema,
   readServiceRecord,
   serviceDirectory,
   serviceOwnerIsLive,
   liveServiceStatusSchema,
 } from "../src/private-local-service-discovery.js";
+import { localServiceIds } from "../src/private-local-service-ids.js";
 import { createPrivateLocalServiceManager } from "../src/private-local-service.js";
 import {
   runPrivateLocalService,
@@ -823,13 +828,26 @@ describe("private Local service listener", () => {
     }
   });
 
-  it("preserves listener discovery and ownership when an idle owner drain rejects", async () => {
+  it("cleans listener discovery and ownership after an idle owner drain rejects", async () => {
     const root = await realpath(await syntheticProject("fungi-idle-drain-"));
     const databasePath = join(root, "agent.sqlite");
     await writeFile(databasePath, "fixture");
     await writeFile(
       join(root, "owners.json"),
       JSON.stringify([{ invocationRoot: root, databasePath }]),
+    );
+    const serviceId = localServiceIds.service.generate();
+    const release = await acquireServiceLock(root, "owner");
+    await writeFile(
+      recordPath(root),
+      JSON.stringify({
+        protocol: privateLocalServiceProtocol,
+        version: "source",
+        serviceId,
+        pid: process.pid,
+        startedAt: "fixture",
+        baseUrl: "http://127.0.0.1:1/",
+      }),
     );
     const calls: string[] = [];
     const failure = new Error("owner close failed");
@@ -870,11 +888,11 @@ describe("private Local service listener", () => {
       },
       removeRecord: () => {
         calls.push("record");
-        return Promise.resolve();
+        return removeOwnedServiceRecord(root, serviceId);
       },
       releaseOwner: () => {
         calls.push("owner-lock");
-        return Promise.resolve();
+        return release();
       },
     });
 
@@ -888,12 +906,17 @@ describe("private Local service listener", () => {
           error instanceof AggregateError && error.errors.includes(failure),
       );
       expect(shutdown.isDraining()).toBe(true);
-      expect(calls).toEqual([]);
+      expect(await readServiceRecord(root)).toBeUndefined();
+      expect(shutdown.phase()).toBe("closed");
+      expect(await serviceOwnerIsLive(root)).toBe(false);
+      const releaseSuccessor = await acquireServiceLock(root, "owner");
+      await releaseSuccessor();
+      expect(calls).toEqual(["server", "record", "owner-lock"]);
       await assert.rejects(
         shutdown.finish(),
         /Local service owners failed to close/u,
       );
-      expect(calls).toEqual([]);
+      expect(calls).toEqual(["server", "record", "owner-lock"]);
     } finally {
       // Only this test's own retained close failure is expected here.
       await owners.close().catch((cause: unknown) => {
@@ -902,6 +925,7 @@ describe("private Local service listener", () => {
         ))
           throw cause;
       });
+      if (await serviceOwnerIsLive(root)) await release();
       await rm(root, { recursive: true, force: true });
     }
   });

@@ -1,5 +1,35 @@
 # @fungi.computer/truffle
 
+## 0.27.0
+
+### Minor Changes
+
+- Changes since 0.26.16:
+
+  - fix(local): release service ownership after a failed owner close
+  - feat(billing): charge a very long prompt at its supplier's long price
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.49.3
+  - @fungi.computer/carrier@0.5.0
+  - @fungi.computer/session-wire@0.0.82
+  - @fungi.computer/shiitake-extensions@0.17.89
+  - @fungi.computer/shiitake@0.28.0
+  - @fungi.computer/veil@0.14.16
+  - @fungi.computer/knapsack@0.6.3
+  - @fungi.computer/nacre@0.19.3
+  - @fungi.computer/seam@0.2.29
+  - @fungi.computer/graft@0.3.81
+  - @fungi.computer/mycelium@0.6.34
+  - @fungi.computer/zookeeper@0.1.86
+
 ## 0.26.16
 
 ### Patch Changes
