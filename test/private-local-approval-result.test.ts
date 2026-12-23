@@ -10,7 +10,10 @@ import {
   fauxProvider,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import { ApprovalLedger } from "@fungi.computer/approvals";
+import {
+  ApprovalLedger,
+  denialFeedbackOpening,
+} from "@fungi.computer/approvals";
 import { fromNodeSqlite } from "@fungi.computer/watchdog/node-sqlite";
 import { expect, it, vi } from "vitest";
 import * as invocationComputer from "../dist/private-invocation-computer.js";
@@ -23,7 +26,14 @@ type Computer = Awaited<
   ReturnType<typeof invocationComputer.createPrivateInvocationComputer>
 >;
 
-it.each(["approve", "deny", "cancel", "expire", "duplicate"] as const)(
+it.each([
+  "approve",
+  "deny",
+  "cancel",
+  "expire",
+  "duplicate",
+  "withdraw",
+] as const)(
   "%s answers the waiting tool call without admitting a Session message",
   async (decision) => {
     const root = await mkdtemp(join(tmpdir(), "fungi-in-call-"));
@@ -43,7 +53,10 @@ it.each(["approve", "deny", "cancel", "expire", "duplicate"] as const)(
               `require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'ran'); console.log('approved-output')`,
             ],
             escape: { justification: "Disposable approval proof" },
-            timeoutMs: decision === "expire" ? 775_000 : 180_000,
+            timeoutMs:
+              decision === "expire" || decision === "withdraw"
+                ? 775_000
+                : 180_000,
           })});`,
         }),
       ),
@@ -148,6 +161,13 @@ it.each(["approve", "deny", "cancel", "expire", "duplicate"] as const)(
         const before = admissions();
         if (decision === "cancel") {
           await session.cancel({ commandId: accepted.commandId });
+        } else if (decision === "withdraw") {
+          const ledger = new ApprovalLedger({
+            owner: fromNodeSqlite(database),
+            home: { kind: "local", id: host.agentId },
+            now: Date.now,
+          });
+          expect(ledger.withdrawWaiting()).toBe(1);
         } else if (decision !== "expire") {
           const answer = {
             id: form.id,
@@ -203,9 +223,16 @@ it.each(["approve", "deny", "cancel", "expire", "duplicate"] as const)(
             now: Date.now,
           });
           expect(ledger.get(form.approval.record.recordId)?.state).toBe(
-            "expired",
+            decision === "withdraw" ? "withdrawn" : "expired",
           );
           expect(existsSync(marker)).toBe(false);
+          if (decision === "withdraw") {
+            expect(modelResult).toContain("not-executed");
+            expect(modelResult).toContain("withdrawn");
+            expect(modelResult).toContain("restarted");
+            expect(modelResult).not.toContain("Denied by");
+            expect(modelResult).not.toContain("approval_expired");
+          }
           if (decision === "expire") {
             expect(modelResult).toContain("approval_expired");
             expect(modelResult).toContain("Always-allow rule");
@@ -225,61 +252,98 @@ it.each(["approve", "deny", "cancel", "expire", "duplicate"] as const)(
   30_000,
 );
 
-it("boot withdraws the old owner's waiting approval without a message or effect", async () => {
-  const root = await mkdtemp(join(tmpdir(), "fungi-in-call-restart-"));
-  const faux = fauxProvider({
-    provider: "approval-restart-proof",
-    models: [{ id: "probe", name: "Restart proof" }],
-  });
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const input = {
-    invocationRoot: root,
-    configRoot: capturePrivateLocalConfigRoot(root),
-    providerId: "approval-restart-proof",
-    modelId: "probe",
-    mode: "full-access" as const,
-  };
-  try {
-    const first = await openPrivateLocalRuntimeHost(input, models);
-    const databasePath = first.databasePath;
-    const database = new DatabaseSync(databasePath);
-    const ledger = new ApprovalLedger({
-      owner: fromNodeSqlite(database),
-      home: { kind: "local", id: first.agentId },
-      now: Date.now,
+it.each([false, true])(
+  "boot withdraws the old owner's approval without a false denial (approved: %s)",
+  async (approved) => {
+    const root = await mkdtemp(join(tmpdir(), "fungi-in-call-restart-"));
+    const faux = fauxProvider({
+      provider: "approval-restart-proof",
+      models: [{ id: "probe", name: "Restart proof" }],
     });
-    const staged = await ledger.request({
-      requester: {
-        principalId: first.agentId,
-        agentId: first.agentId,
-        sessionId: "main",
-        displayName: first.name,
-      },
-      module: "computer",
-      operation: "exec",
-      access: "external",
-      reversibility: "irreversible-external",
-      authorityFence: "workspace",
-      idempotencyKey: "interrupted-wait",
-      inputJson: "{}",
-      requireHumanApproval: true,
-      expiresAt: Date.now() + 60_000,
-    });
-    if (staged.kind !== "record") throw new Error("No approval");
-    await first.close();
-    const reopened = await openPrivateLocalRuntimeHost(
-      { ...input, databasePath },
-      models,
-    );
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const input = {
+      invocationRoot: root,
+      configRoot: capturePrivateLocalConfigRoot(root),
+      providerId: "approval-restart-proof",
+      modelId: "probe",
+      mode: "full-access" as const,
+    };
     try {
-      expect(ledger.get(staged.record.recordId)?.state).toBe("expired");
-      expect((await reopened.session.read()).messages).toEqual([]);
+      const first = await openPrivateLocalRuntimeHost(input, models);
+      const databasePath = first.databasePath;
+      const database = new DatabaseSync(databasePath);
+      const ledger = new ApprovalLedger({
+        owner: fromNodeSqlite(database),
+        home: { kind: "local", id: first.agentId },
+        now: Date.now,
+      });
+      const staged = await ledger.request({
+        requester: {
+          principalId: first.agentId,
+          agentId: first.agentId,
+          sessionId: "main",
+          displayName: first.name,
+        },
+        module: "computer",
+        operation: "exec",
+        access: "external",
+        reversibility: "irreversible-external",
+        authorityFence: "workspace",
+        idempotencyKey: "interrupted-wait",
+        inputJson: "{}",
+        requireHumanApproval: true,
+        expiresAt: Date.now() + 60_000,
+      });
+      if (staged.kind !== "record") throw new Error("No approval");
+      if (approved) {
+        expect(
+          ledger.answer(
+            {
+              recordId: staged.record.recordId,
+              expectedRevision: staged.record.revision,
+              decision: "approve",
+            },
+            {
+              kind: "human",
+              memberId: "owner",
+              role: "owner",
+              actingForAgent: false,
+              mayUseOperation: true,
+            },
+          ).kind,
+        ).toBe("answered");
+      }
+      await first.close();
+      const reopened = await openPrivateLocalRuntimeHost(
+        { ...input, databasePath },
+        models,
+      );
+      try {
+        expect(ledger.get(staged.record.recordId)).toMatchObject({
+          state: "withdrawn",
+          reason: "not-executed",
+          refusalDetail:
+            "The server restarted before the waiting action could run.",
+        });
+        const record = ledger.get(staged.record.recordId);
+        if (record === null) throw new Error("Missing withdrawn approval");
+        expect(record.by).toEqual(
+          approved ? { kind: "human", memberId: "owner" } : null,
+        );
+        expect(denialFeedbackOpening(record, "the user")).toBeNull();
+        expect(ledger.outcome(record)).toMatchObject({
+          kind: "refused",
+          reason: "not-executed",
+        });
+        expect((await reopened.session.read()).messages).toEqual([]);
+      } finally {
+        await reopened.close();
+        database.close();
+      }
     } finally {
-      await reopened.close();
-      database.close();
+      await rm(root, { recursive: true, force: true });
     }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-}, 30_000);
+  },
+  30_000,
+);

@@ -21,6 +21,7 @@ import { localExecEscapeReview } from "./private-local-exec-review.js";
 import {
   ApprovalLedger,
   denialFeedbackOpening,
+  approvalWithdrawalText,
   type ApprovalApplyHost,
   type Approvals,
 } from "@fungi.computer/approvals";
@@ -2175,6 +2176,8 @@ export async function openPrivateLocalRuntimeHost(
         }
         if (
           answered?.state === "denied" &&
+          answered.reason === "declined" &&
+          answered.by?.kind === "human" &&
           answered.module === "computer" &&
           answered.operation === "exec"
         )
@@ -2277,7 +2280,17 @@ export async function openPrivateLocalRuntimeHost(
           }
           if (cancelled()) return { kind: "refused", reason: "cancelled" };
           const answered = escapeLedger.get(pending.recordId);
-          if (answered?.state === "denied") {
+          if (answered?.state === "withdrawn")
+            return {
+              kind: "refused",
+              reason: "not-executed",
+              hint: approvalWithdrawalText(answered),
+            };
+          if (
+            answered?.state === "denied" &&
+            answered.reason === "declined" &&
+            answered.by?.kind === "human"
+          ) {
             const opening = denialFeedbackOpening(answered, "the user");
             const denied = {
               kind: "denied",

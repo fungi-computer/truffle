@@ -1,5 +1,33 @@
 # @fungi.computer/truffle
 
+## 0.26.16
+
+### Patch Changes
+
+- Changes since 0.26.15:
+
+  - fix(hub): say why credit is missing on /v1, in Media and in Apps
+  - fix(approvals): distinguish lifecycle withdrawal from denial
+  - fix(hub): say a refill is on its way wherever credit runs short
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.49.2
+  - @fungi.computer/approvals@0.6.11
+  - @fungi.computer/knapsack@0.6.2
+  - @fungi.computer/mycelium@0.6.33
+  - @fungi.computer/shiitake-extensions@0.17.88
+  - @fungi.computer/shiitake@0.27.12
+  - @fungi.computer/nacre@0.19.2
+  - @fungi.computer/session-wire@0.0.81
+  - @fungi.computer/veil@0.14.15
+  - @fungi.computer/zookeeper@0.1.85
+  - @fungi.computer/graft@0.3.80
+
 ## 0.26.15
 
 ### Patch Changes

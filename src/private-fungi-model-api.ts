@@ -18,6 +18,7 @@ import {
   loginAllowed,
   subscriptionKillSwitchFrom,
 } from "@fungi.computer/veil/model-credentials";
+import { isCreditCause } from "@fungi.computer/agar/failure";
 import { z } from "zod";
 import { createLocalFailureLogger } from "./log-event.js";
 import { parseFungiMcpEndpoint } from "./private-fungi-mcp-endpoint.js";
@@ -59,7 +60,11 @@ function modelRefusal(status: number, body: unknown, teamName: string) {
     : "Fungi could not complete this request. Retry shortly.";
   if (["invalid_token", "insufficient_scope"].includes(code) || status === 401)
     message = "Sign in to Fungi again to use models";
-  else if (["insufficient_quota", "subscription_required"].includes(code))
+  else if (
+    ["insufficient_quota", "subscription_required"].includes(code) &&
+    // When the Hub says why credit is missing, its words stand.
+    !isCreditCause(message)
+  )
     message = `Add credits to ${teamName}`;
   else if (status === 503)
     message =

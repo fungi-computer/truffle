@@ -1,3 +1,7 @@
+import {
+  creditRefillingMessage,
+  creditTakenBackMessages,
+} from "@fungi.computer/agar/failure";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -299,13 +303,20 @@ function answer() {
   );
 }
 
-for (const [code, status, expected] of [
+for (const [code, status, expected, hubSays = "Original Hub refusal"] of [
   ["invalid_token", 401, "Sign in to Fungi again"],
   ["insufficient_scope", 403, "Sign in to Fungi again"],
   ["insufficient_quota", 429, "Add credits to Garden"],
   ["subscription_required", 429, "Add credits to Garden"],
+  ["insufficient_quota", 429, creditRefillingMessage, creditRefillingMessage],
+  [
+    "insufficient_quota",
+    429,
+    creditTakenBackMessages.on_hold,
+    creditTakenBackMessages.on_hold,
+  ],
   ["paused", 503, "Fungi models are paused"],
-] satisfies [string, number, string][]) {
+] satisfies [string, number, string, string?][]) {
   it(`keeps ${code} on Fungi with an actionable transcript refusal and no supplier fallback`, async () => {
     const path = await signedIn();
     const requested: string[] = [];
@@ -317,10 +328,7 @@ for (const [code, status, expected] of [
       return Promise.resolve(
         url.endsWith("/models")
           ? Response.json(catalog)
-          : Response.json(
-              { error: { code, message: "Original Hub refusal" } },
-              { status },
-            ),
+          : Response.json({ error: { code, message: hubSays } }, { status }),
       );
     });
     const models = await openPrivateModels(path);
