@@ -466,18 +466,24 @@ describe("Local SkillSource", () => {
       "Too big",
     );
     await writeFile(join(oversized, "SKILL.md"), "x".repeat(128 * 1_024 + 1));
-    for (let n = 0; n < 65; n++)
-      await skill(cwd, ".agents/skills", `skill-${String(n)}`, "Description");
+    // Together more than 48 KB, however short this machine's folder names are.
+    const found = 300;
+    for (let n = 0; n < found; n++)
+      await skill(
+        cwd,
+        ".agents/skills",
+        `skill-${String(n)}`,
+        "Description ".repeat(20),
+      );
     const catalog = await source.catalog({
       sessionId: "session",
       signal: signal,
     });
-    // Canonical locations count towards the byte bound. A longer TMPDIR can
-    // fill 16 KB before 64 entries; every omitted skill must hit a real bound.
-    expect(catalog.skills.length).toBeGreaterThan(0);
-    expect(catalog.skills.length).toBeLessThanOrEqual(64);
+    // More than the 64 a list once stopped at. Canonical locations count towards
+    // the byte bound; every omitted skill must hit that bound.
+    expect(catalog.skills.length).toBeGreaterThan(64);
     const bounded = catalog.diagnostics.filter((d) => d.reason === "bound");
-    expect(catalog.skills.length + bounded.length).toBe(65);
+    expect(catalog.skills.length + bounded.length).toBe(found);
     const sample = catalog.skills[0];
     if (sample === undefined) throw new Error("Expected a discovered skill");
     for (const omitted of bounded) {
@@ -493,17 +499,15 @@ describe("Local SkillSource", () => {
         ),
       };
       expect(
-        catalog.skills.length === 64 ||
-          Buffer.byteLength(JSON.stringify([...catalog.skills, candidate])) >
-            16_000,
-      ).toBe(true);
+        Buffer.byteLength(JSON.stringify([...catalog.skills, candidate])),
+      ).toBeGreaterThan(48_000);
     }
     expect(catalog.diagnostics.map((d) => d.reason)).toEqual(
       expect.arrayContaining(["invalid", "bound"]),
     );
     expect(
       Buffer.byteLength(JSON.stringify(catalog.skills)),
-    ).toBeLessThanOrEqual(16_000);
+    ).toBeLessThanOrEqual(48_000);
   });
 
   it("returns an empty catalog and respects cancellation", async () => {

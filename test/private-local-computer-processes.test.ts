@@ -817,25 +817,16 @@ describe("local Computer background processes", () => {
     expect(await exists(other.logPath)).toBe(false);
   });
 
-  it("enforces the per-Session running cap", async () => {
-    const { root, processes } = await fixture("cap");
+  it("runs as many processes as the Agent starts and lists every one", async () => {
+    const { root, processes } = await fixture("many");
     const computer = await computerFor(root, processes);
     const started = [];
-    for (let index = 0; index < 8; index += 1)
-      started.push(await start(computer, "sleep 60"));
-    await expect(start(computer, "sleep 60")).rejects.toThrow(
-      "at most 8 background processes",
-    );
-    const [first] = started;
-    if (first === undefined) throw new Error("No process started");
-    await computer.call(
-      "exec",
-      { operation: "kill", id: first.id },
-      invocation(),
-    );
-    await expect(start(computer, "sleep 60")).resolves.toMatchObject({
-      state: "running",
-    });
+    // More than the record limit: a running process is never forgotten.
+    for (let index = 0; index < 40; index += 1)
+      started.push((await start(computer, "sleep 60")).id);
+    const listed = processes.scope("session-a").list();
+    expect(listed.map(({ id }) => id)).toEqual(started);
+    expect(listed.every(({ state }) => state === "running")).toBe(true);
   });
 
   it("refuses every process operation behind the Computer's tool gate", async () => {

@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
@@ -210,7 +211,7 @@ it("releases an Anthropic socket the server keeps open after message_stop", asyn
       const abort = new AbortController();
       const deadline = setTimeout(() => {
         abort.abort();
-      }, 2000);
+      }, hangLimitMs);
       const responses: Response[] = [];
       try {
         const message = await complete(

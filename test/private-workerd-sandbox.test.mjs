@@ -622,7 +622,7 @@ try {
     const root = await mkdtemp(join(tmpdir(), "fungi-edit-causes-"));
     await writeFile(join(root, "missing.txt"), "alpha\n");
     await writeFile(join(root, "ambiguous.txt"), "same\nother\nsame\n");
-    await writeFile(join(root, "large.txt"), "x".repeat(128 * 1024 + 1));
+    await writeFile(join(root, "large.txt"), "x".repeat(8 * 1024 * 1024 + 1));
     const files = Knapsack.files({
       port: await createPrivateInvocationFilesPort(root),
     });

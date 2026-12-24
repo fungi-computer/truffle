@@ -160,20 +160,24 @@ it("a saved Always allow git commit applies to a later -am; shell asks once", as
     if (recordId === undefined) throw new Error("Approval not staged");
     const record = ledger.get(recordId);
     if (!record) throw new Error("Approval record missing");
+    const owner = {
+      kind: "human" as const,
+      memberId: "owner",
+      role: "owner" as const,
+      actingForAgent: false,
+      mayUseOperation: true,
+    };
+    const shown = await ledger.review(record.recordId, owner);
+    if (shown.kind !== "review") throw new Error(shown.reason);
     expect(
-      ledger.answer(
+      await ledger.answer(
         {
           recordId: record.recordId,
           decision: "approve",
           expectedRevision: record.revision,
+          fingerprint: shown.fingerprint,
         },
-        {
-          kind: "human",
-          memberId: "owner",
-          role: "owner",
-          actingForAgent: false,
-          mayUseOperation: true,
-        },
+        owner,
       ),
     ).toMatchObject({ kind: "answered" });
     rules.add(cards[0]?.prefix ?? []);

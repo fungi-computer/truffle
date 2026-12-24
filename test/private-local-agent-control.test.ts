@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { initFreshStore, writeFreshStore } from "./fixtures/fresh-store.js";
 import { fauxModel } from "@fungi.computer/mule/testing";
 import {
@@ -970,7 +971,7 @@ it.runIf(process.platform === "linux").each(["run", "start"])(
     });
     try {
       const ready = once(reader, "data", {
-        signal: AbortSignal.timeout(3_000),
+        signal: AbortSignal.timeout(hangLimitMs),
       });
       const accepted = await host.session.command({
         type: "prompt",

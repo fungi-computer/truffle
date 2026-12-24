@@ -34,14 +34,20 @@ it.each(["/published", null])(
           );
           return Promise.resolve(
             Response.json({
+              // A newer Hub names things this program has never heard of.
+              laterField: { any: "shape" },
               actorIsTeamOwner: true,
-              roles: {},
+              roles: {
+                shell: { surfaceId: null, chosen: false, laterField: 1 },
+              },
               apps: [
                 {
                   address: {
                     kind: "installation",
                     installationId: "installation_one",
+                    laterField: true,
                   },
+                  laterField: [],
                   installationId: "installation_one",
                   surfaceId: "installation_one",
                   appId: "app_one",
@@ -52,21 +58,28 @@ it.each(["/published", null])(
                   enforcement: null,
                   handlers: [],
                   roles: [],
-                  declaredCapabilities: [],
+                  declaredCapabilities: ["later.capability"],
                   commands: [],
                   gills: [],
                   availability: "available",
-                  surface: { stableRoute },
+                  surface: { stableRoute, laterField: null },
                   surfacePath:
                     "/api/teams/team_one/apps/installation_one/surface",
                   override: null,
-                  permission: null,
+                  permission: {
+                    declaredOperations: {
+                      capabilities: [{ capability: "later.capability" }],
+                    },
+                  },
                 },
               ],
             }),
           );
         },
       });
+      const directory = await apps.read();
+      expect(JSON.stringify(directory)).not.toContain("laterField");
+      expect(directory.apps[0]?.permission).toBeNull();
       const url = await apps.surfaceUrl("installation_one");
       expect(url.origin).toBe("https://hub.fixture");
       expect(url.pathname).toBe(

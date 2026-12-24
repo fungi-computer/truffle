@@ -153,6 +153,7 @@ it("the selected Session presents the real record and only a live host-bound UI 
     id: form.id,
     decision: "approve",
     expectedRevision: form.approval.record.revision,
+    fingerprint: form.approval.fingerprint ?? null,
   };
   let watch: Awaited<ReturnType<typeof session.watch>> | undefined;
   try {
@@ -265,6 +266,7 @@ it("the selected Session presents the real record and only a live host-bound UI 
         id: second.form.id,
         decision: "always-allow",
         expectedRevision: second.form.approval.record.revision,
+        fingerprint: second.form.approval.fingerprint ?? null,
       }),
     ).toMatchObject({
       kind: "answered",

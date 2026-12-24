@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import {
   creditRefillingMessage,
   creditTakenBackMessages,
@@ -546,7 +547,7 @@ it("opens an explicitly selected Fungi model after refreshing its live catalog",
   );
   try {
     expect(
-      await host.effectiveModel("main", AbortSignal.timeout(5_000)),
+      await host.effectiveModel("main", AbortSignal.timeout(hangLimitMs)),
     ).toMatchObject({
       providerId: "fungi",
       providerName: "Fungi",
@@ -621,14 +622,14 @@ it("uses the Hub default for a new Agent and preserves explicit and saved model 
   );
   try {
     expect(
-      await host.effectiveModel("main", AbortSignal.timeout(5_000)),
+      await host.effectiveModel("main", AbortSignal.timeout(hangLimitMs)),
     ).toMatchObject({ providerId: "fungi", modelId: "@fungi/sol" });
     await host.session.modelPreference.set({
       providerId: "fungi",
       modelId: "@fungi/luna",
     });
     expect(
-      await host.effectiveModel("main", AbortSignal.timeout(5_000)),
+      await host.effectiveModel("main", AbortSignal.timeout(hangLimitMs)),
     ).toMatchObject({ modelId: "@fungi/luna" });
     const explicit = createPrivateLocalModelSource(
       models,
@@ -639,7 +640,7 @@ it("uses the Hub default for a new Agent and preserves explicit and saved model 
     const acquisition = await explicit.acquire({
       sessionId: "main",
       preference: null,
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(hangLimitMs),
     });
     expect(acquisition.model.id).toBe("@fungi/luna");
     await acquisition.release();
@@ -665,7 +666,7 @@ it("keeps an explicit Fungi choice when unreachable and retries there after reco
   try {
     const status = await host.effectiveModel(
       "main",
-      AbortSignal.timeout(5_000),
+      AbortSignal.timeout(hangLimitMs),
     );
     expect(status.providerId).toBe("fungi");
     expect(status.credential.source).toContain("Fungi models are unavailable");
@@ -679,17 +680,17 @@ it("keeps an explicit Fungi choice when unreachable and retries there after reco
       source.acquire({
         sessionId: "main",
         preference: null,
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(hangLimitMs),
       }),
     ).rejects.toThrow("Fungi models are unavailable");
     vi.stubGlobal("fetch", () => Promise.resolve(Response.json(catalog)));
     expect(
-      await host.effectiveModel("main", AbortSignal.timeout(5_000)),
+      await host.effectiveModel("main", AbortSignal.timeout(hangLimitMs)),
     ).toMatchObject({ providerId: "fungi", modelId: "@fungi/luna" });
     const acquired = await source.acquire({
       sessionId: "main",
       preference: null,
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(hangLimitMs),
     });
     expect(acquired.model.provider).toBe("fungi");
     await acquired.release();
@@ -712,7 +713,7 @@ it("refuses signed-out Fungi dispatch even when an explicit alternative is avail
     source.acquire({
       sessionId: "main",
       preference: null,
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(hangLimitMs),
     }),
   ).rejects.toThrow("fungi is not signed in. Run /login");
 });
@@ -752,7 +753,7 @@ it("keeps a revoked grant refusal in the acquired model stream after catalog acq
   const acquisition = await source.acquire({
     sessionId: "main",
     preference: null,
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(hangLimitMs),
   });
   try {
     const result = await models.completeSimple(acquisition.model, {

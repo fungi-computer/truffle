@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import {
   createModels,
   createProvider,
@@ -490,7 +491,7 @@ test("Pi's real token-request refusal crosses auth RPC as status only", async ()
             expires: 0,
             clientId: "oaiapp_synthetic",
           },
-          AbortSignal.timeout(5_000),
+          AbortSignal.timeout(hangLimitMs),
         ),
     );
     assert.ok(outcome?.completed === false);
@@ -978,7 +979,7 @@ test.each([
               expires: 0,
               clientId: "oaiapp_synthetic",
             },
-            AbortSignal.timeout(5_000),
+            AbortSignal.timeout(hangLimitMs),
           ),
       );
     } finally {

@@ -1,12 +1,21 @@
 import { Worker } from "node:worker_threads";
+import type {
+  Api,
+  ImageContent,
+  Message,
+  Model,
+  TextContent,
+} from "@earendil-works/pi-ai";
+import { shrunkImageText } from "@fungi.computer/knapsack/files-read";
 import { imageSize } from "image-size";
 import { z } from "zod";
 
 /**
- * Local shrinks every image it reads before it becomes an image part, as the
- * retained `read_image` did on the Images binding: at most 512 px on the long
- * edge as a quality-80 JPEG, stepping down to a 256 px floor until the bytes
- * meet the 100 KB budget. Photon (Rust `image` compiled to WebAssembly, inlined
+ * Local shrinks every image it reads before it becomes an image part: at most
+ * 1024 px on the long edge as a quality-80 JPEG, stepping down to a 256 px
+ * floor until the bytes meet the budget. 1024 px is the smallest edge at which
+ * small text stayed readable in a game, a web page and a phone screenshot
+ * (113 to 181 KB each); at 512 px it did not. Photon (Rust `image` compiled to WebAssembly, inlined
  * in the package) decodes and encodes with no network, no Cloudflare and no
  * per-platform native build.
  *
@@ -24,9 +33,8 @@ export const maximumLocalImageInputBytes = 16 * 1_024 * 1_024;
  */
 export const maximumLocalImagePixels = 25_000_000;
 /** At most this many bytes of one image reach the model. */
-export const maximumLocalImageViewBytes = 100 * 1_024;
-/** The retained steps: 512 px long edge, down to a 256 px floor. */
-const viewDimensions = [512, 384, 256] as const;
+export const maximumLocalImageViewBytes = 256 * 1_024;
+const viewDimensions = [1_024, 768, 512, 384, 256] as const;
 const viewQuality = 80;
 
 /** Built beside this module; the CLI bundle ships it at the same relative path. */
@@ -39,11 +47,18 @@ const replySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("fitted"),
     bytes: z.instanceof(Uint8Array),
+    shown: z.strictObject({ width: z.number(), height: z.number() }),
   }),
   z.strictObject({ kind: z.literal("undecodable") }),
   z.strictObject({ kind: z.literal("over-budget") }),
 ]);
 type Reply = z.output<typeof replySchema>;
+
+/** The bytes for the model and, when they show less than the file, a line saying so. */
+export type FittedLocalImage = Readonly<{
+  bytes: Uint8Array;
+  shrunk: string | undefined;
+}>;
 
 const undecodable = (path: string) =>
   new Error(`Image ${path} could not be decoded. Refusing to read it.`);
@@ -119,16 +134,73 @@ export async function fitLocalImage(
   path: string,
   bytes: Uint8Array,
   signal: AbortSignal,
-): Promise<Uint8Array> {
+): Promise<FittedLocalImage> {
   const { width, height, orientation } = header(path, bytes);
   if (width * height > maximumLocalImagePixels)
     throw new Error(
       `Image ${path} is ${String(width)} x ${String(height)} pixels; the read limit is ${String(maximumLocalImagePixels)} pixels. Refusing to read it.`,
     );
   const reply = await shrinkInWorker(bytes, orientation, signal);
-  if (reply.kind === "fitted") return reply.bytes;
+  if (reply.kind === "fitted")
+    return {
+      bytes: reply.bytes,
+      shrunk: shrunkImageText(reply.shown, { width, height, orientation }),
+    };
   if (reply.kind === "undecodable") throw undecodable(path);
   throw new Error(
     `Image ${path} does not fit ${String(maximumLocalImageViewBytes)} bytes at ${String(viewDimensions.at(-1))} px. Refusing to read it.`,
   );
+}
+
+async function asJpeg(
+  part: ImageContent,
+  signal: AbortSignal,
+): Promise<ImageContent> {
+  if (part.mimeType !== "image/webp") return part;
+  try {
+    const { bytes } = await fitLocalImage(
+      "in this chat",
+      Buffer.from(part.data, "base64"),
+      signal,
+    );
+    return {
+      ...part,
+      mimeType: "image/jpeg",
+      data: Buffer.from(bytes).toString("base64"),
+    };
+  } catch (cause) {
+    signal.throwIfAborted();
+    // Its provider judges an image nobody here can read.
+    if (cause instanceof Error) return part;
+    throw cause;
+  }
+}
+
+/**
+ * Groq's pages name only JPEG (read 2026-12-24); the other providers name WebP,
+ * which the browser's composer writes. The stored chat keeps the WebP.
+ */
+export async function imagesForProvider(
+  model: Pick<Model<Api>, "provider" | "input">,
+  messages: readonly Message[],
+  signal: AbortSignal,
+): Promise<Message[]> {
+  if (model.provider !== "groq" || !model.input.includes("image"))
+    return [...messages];
+  const sent: Message[] = [];
+  for (const message of messages) {
+    if (
+      (message.role !== "user" && message.role !== "toolResult") ||
+      !Array.isArray(message.content)
+    ) {
+      sent.push(message);
+      continue;
+    }
+    const content: (TextContent | ImageContent)[] = [];
+    // One at a time: each decode takes its own worker and memory.
+    for (const part of message.content)
+      content.push(part.type === "image" ? await asJpeg(part, signal) : part);
+    sent.push({ ...message, content });
+  }
+  return sent;
 }

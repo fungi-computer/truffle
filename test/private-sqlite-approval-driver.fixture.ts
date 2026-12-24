@@ -104,13 +104,18 @@ export async function nativeApprovalDriverReplay() {
       const record = ledger.get(recordId);
       assert.ok(record);
       assert.equal(record.state, "pending");
-      assert.equal(
-        ledger.answer(
-          { recordId, expectedRevision: record.revision, decision: "approve" },
-          actor,
-        ).kind,
-        "answered",
+      const shown = await ledger.review(recordId, actor);
+      assert.ok(shown.kind === "review");
+      const answered = await ledger.answer(
+        {
+          recordId,
+          expectedRevision: record.revision,
+          decision: "approve",
+          fingerprint: shown.fingerprint,
+        },
+        actor,
       );
+      assert.equal(answered.kind, "answered");
       assert.deepEqual(
         owner.sql.exec("SELECT * FROM native_effects").toArray(),
         [],
@@ -190,17 +195,8 @@ export async function nativeApprovalDriverRollback() {
         owner.transactionSync(() => {
           const record = ledger.get(pending.recordId);
           assert.ok(record);
-          assert.equal(
-            ledger.answer(
-              {
-                recordId: record.recordId,
-                expectedRevision: record.revision,
-                decision: "deny",
-              },
-              actor,
-            ).kind,
-            "answered",
-          );
+          ledger.withdraw(record.recordId, "restarted");
+          assert.equal(ledger.get(record.recordId)?.state, "withdrawn");
           throw outerFailure;
         }),
       (cause) => cause === outerFailure,

@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -103,7 +104,7 @@ describe("private Pi OpenAI composition", () => {
           models,
           getDeviceId: () => store.getDeviceId(),
           interaction: {
-            signal: AbortSignal.timeout(5_000),
+            signal: AbortSignal.timeout(hangLimitMs),
             notify: () => undefined,
             prompt: () => Promise.reject(new Error("Fixture must not prompt")),
           },

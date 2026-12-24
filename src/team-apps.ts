@@ -7,7 +7,7 @@ import {
 import type { FetchLike } from "@modelcontextprotocol/client";
 import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
 import {
-  appDirectoryResponseSchema,
+  installedAppDirectorySchema,
   type AppDirectory,
 } from "@fungi.computer/nacre/app-directory";
 import {
@@ -76,7 +76,7 @@ export async function openLocalTeamApps(
     const raw: unknown = await response.json();
     await stillSelected();
     signal?.throwIfAborted();
-    return appDirectoryResponseSchema.parse(raw);
+    return installedAppDirectorySchema.parse(raw);
   }
   return {
     team,

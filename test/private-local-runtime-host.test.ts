@@ -38,7 +38,9 @@ import {
   fauxProvider,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
+import { groqProvider } from "@earendil-works/pi-ai/providers/groq";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { PhotonImage } from "@cf-wasm/photon/node";
 import { LocalStoreSchemaError } from "../src/private-local-service.js";
 import {
   readPrivateLocalAgentProfile,
@@ -475,6 +477,63 @@ describe("private local RuntimeHost", () => {
     } finally {
       unregister();
     }
+  });
+
+  it("sends Groq the WebP picture of a chat as JPEG", async () => {
+    const root = await temporaryDirectory("groq-picture");
+    const models = await openPrivateModels(join(root, "credentials.json"));
+    const provider = groqProvider();
+    const model = provider
+      .getModels()
+      .find(({ input }) => input.includes("image"));
+    if (model === undefined) throw new Error("Groq lists no picture model");
+    await createPrivateCredentialStore(join(root, "credentials.json")).modify(
+      "groq",
+      () => Promise.resolve({ type: "api_key", key: "synthetic-key" }),
+    );
+    const sent: string[] = [];
+    models.setProvider({
+      ...provider,
+      streamSimple: (_model, context) => {
+        for (const { content } of context.messages)
+          if (Array.isArray(content))
+            for (const part of content)
+              if (part.type === "image") sent.push(part.mimeType);
+        throw new Error("Synthetic offline stop");
+      },
+    });
+    const signal = new AbortController().signal;
+    const acquisition = await createPrivateLocalModelSource(
+      models,
+      "groq",
+      model.id,
+      "synthetic-groq-session",
+    ).acquire({ sessionId: "main", preference: null, signal });
+    if (acquisition.stream === undefined)
+      throw new Error("Missing local stream");
+    const picture = new PhotonImage(new Uint8Array(4 * 4).fill(255), 2, 2);
+    const stream = await acquisition.stream(
+      acquisition.model,
+      normalizeContext({
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "image",
+                mimeType: "image/webp",
+                data: Buffer.from(picture.get_bytes_webp()).toString("base64"),
+              },
+            ],
+            timestamp: 0,
+          },
+        ],
+      }),
+      {},
+    );
+    await stream.result();
+    await acquisition.release();
+    expect(sent).toEqual(["image/jpeg"]);
   });
 
   it.each(["gpt-5.6-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6-astra"])(

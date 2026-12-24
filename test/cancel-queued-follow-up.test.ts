@@ -1,3 +1,4 @@
+import { hangLimits } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { fauxModel } from "@fungi.computer/mule/testing";
 import { DatabaseSync } from "node:sqlite";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
@@ -100,7 +101,7 @@ it.each(["followUp", "steer"] as const)(
             ]),
           );
         },
-        { timeout: 2_000, interval: 10 },
+        { timeout: hangLimits.expect.poll.timeout, interval: 10 },
       );
       expect(faux.state.callCount).toBe(2);
       const next = await session.send("First fresh prompt.", {
@@ -116,7 +117,7 @@ it.each(["followUp", "steer"] as const)(
             }),
           );
         },
-        { timeout: 2_000, interval: 10 },
+        { timeout: hangLimits.expect.poll.timeout, interval: 10 },
       );
       expect(faux.state.callCount).toBe(3);
       // The Session terminal is durable before Watchdog finishes settling its

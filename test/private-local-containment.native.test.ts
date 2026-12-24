@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import {
   closeSync,
   existsSync,
@@ -87,7 +88,7 @@ function runContained(
       cwd: folder,
       env: { ...command.environment, HEAVY: "/nonexistent" },
       encoding: "utf8",
-      timeout: 5_000,
+      timeout: hangLimitMs,
       stdio: ["ignore", "pipe", "pipe", fd],
     });
   } finally {

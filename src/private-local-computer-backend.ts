@@ -622,7 +622,7 @@ export async function runLocalComputerBackend(
       options.onStatus?.({ kind: "connecting" });
       // Settle the folder into computerd's store before the Computer pushes,
       // so its push overwrites or deletes every offline folder edit it
-      // conflicts with instead of racing the shim's next disk poll.
+      // conflicts with, also one that no fetch has seen yet.
       await settleFolder(remote);
       let socket: WebSocket;
       try {

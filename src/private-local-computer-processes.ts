@@ -57,11 +57,10 @@ import {
  * host closes. The shell/exec surface owns start, poll, wait, list and kill.
  */
 
-/** Running processes one scope (Session) may hold at once. */
-const maximumRunningProcessesPerScope = 8;
-/** Running processes one host may hold at once; mirrors the container Computer. */
-const maximumRunningProcesses = 16;
-/** Records, running or exited, one scope keeps; the oldest exited is evicted. */
+/**
+ * Records one scope keeps before a start evicts the oldest exited one. Running
+ * processes have no limit of ours: this is the user's own machine.
+ */
 const maximumProcessRecordsPerScope = 32;
 /** Bytes of combined stdout and stderr one process log keeps. */
 const maximumLogBytes = 8 * 1_024 * 1_024;
@@ -177,16 +176,6 @@ class PrivateLocalProcessNotFoundError extends OperationRefused {
       `Computer process not found: ${id}. This Session has no background process with that id now. A process ends when the Fungi service restarts; see the current ones with operation "list".`,
     );
     this.name = "PrivateLocalProcessNotFoundError";
-  }
-}
-
-/** Every process slot of this scope or host is occupied. */
-class PrivateLocalProcessLimitError extends OperationRefused {
-  constructor(limit: number, owner: "Session" | "host") {
-    super(
-      `This ${owner} can run at most ${String(limit)} background processes at once; wait for or kill one with exec first`,
-    );
-    this.name = "PrivateLocalProcessLimitError";
   }
 }
 
@@ -692,17 +681,6 @@ export function createPrivateLocalComputerProcesses(
       start: async (spec, cwd, executionPath, sandbox) => {
         if (closed) throw new Error("Local Computer processes are closed");
         const records = owned();
-        const running = [...records.values()].filter((r) => r.running).length;
-        if (running >= maximumRunningProcessesPerScope)
-          throw new PrivateLocalProcessLimitError(
-            maximumRunningProcessesPerScope,
-            "Session",
-          );
-        if (all().filter((r) => r.running).length >= maximumRunningProcesses)
-          throw new PrivateLocalProcessLimitError(
-            maximumRunningProcesses,
-            "host",
-          );
         if (records.size >= maximumProcessRecordsPerScope) {
           const oldest = [...records.values()].find((r) => !r.running);
           if (oldest !== undefined) {

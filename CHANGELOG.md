@@ -1,5 +1,53 @@
 # @fungi.computer/truffle
 
+## 0.28.0
+
+### Minor Changes
+
+- Changes since 0.27.3:
+
+  - fix(truffle): send Groq pictures as JPEG
+  - fix(truffle): keep lines another program adds during an edit
+  - fix(mycelium): keep a cut result out of logs and failure events
+  - fix(truffle): read a newer Hub's App list
+  - fix(files): keep agent pictures readable and work on large files
+  - fix(truffle): let an agent run as many background commands as it needs
+  - fix(approvals): approve and deny from the closed card and in Discord
+  - feat(approvals): bind every answer to what the person was shown
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.50.0
+  - @fungi.computer/approvals@0.7.0
+  - @fungi.computer/cordyceps@0.5.6
+  - @fungi.computer/knapsack@0.6.7
+  - @fungi.computer/mycelium@0.6.38
+  - @fungi.computer/nacre@0.20.0
+  - @fungi.computer/session-wire@0.0.86
+  - @fungi.computer/shiitake-extensions@0.18.0
+  - @fungi.computer/shiitake@0.30.0
+  - @fungi.computer/veil@0.15.2
+  - @fungi.computer/watchdog@0.4.5
+  - @fungi.computer/whistle@0.7.0
+  - @fungi.computer/zookeeper@0.2.0
+  - @fungi.computer/graft@0.3.85
+  - @fungi.computer/bird-dog@0.3.29
+  - @fungi.computer/carrier@0.5.3
+  - @fungi.computer/seam@0.2.32
+
 ## 0.27.3
 
 ### Patch Changes

@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,7 +68,7 @@ it.each([
           models,
           getDeviceId: () => Promise.resolve("fixture-device"),
           interaction: {
-            signal: AbortSignal.timeout(5_000),
+            signal: AbortSignal.timeout(hangLimitMs),
             notify: () => undefined,
             prompt: () => Promise.reject(new Error("Fixture must not prompt")),
           },

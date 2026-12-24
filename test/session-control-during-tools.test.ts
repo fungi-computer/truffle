@@ -1,3 +1,4 @@
+import { hangLimits } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { fauxModel } from "@fungi.computer/mule/testing";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -144,7 +145,7 @@ it.each([false, true])(
             expect(cleanupStarted).toBe(true);
           },
           {
-            timeout: 2_000,
+            timeout: hangLimits.expect.poll.timeout,
             interval: 10,
           },
         );
@@ -188,7 +189,7 @@ it.each([false, true])(
             ]),
           );
         },
-        { timeout: 2_000, interval: 10 },
+        { timeout: hangLimits.expect.poll.timeout, interval: 10 },
       );
       expect(faux.state.callCount).toBe(1);
       expect(

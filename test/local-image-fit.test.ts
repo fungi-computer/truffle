@@ -6,6 +6,7 @@ import {
   maximumLocalImageInputBytes,
   maximumLocalImagePixels,
   maximumLocalImageViewBytes,
+  imagesForProvider,
 } from "../src/local-image-fit.js";
 
 /** A 1 x 1 GIF89a, the smallest real GIF. */
@@ -94,7 +95,7 @@ function withOrientation(jpeg: Uint8Array, orientation: number): Uint8Array {
 const signal = new AbortController().signal;
 
 describe("fitLocalImage", () => {
-  it("shrinks png, jpeg, gif and webp to a JPEG within 512 px and the byte budget", async () => {
+  it("shrinks png, jpeg, gif and webp to a JPEG within 1024 px and the byte budget, and says so", async () => {
     const source = image(1_200, 900);
     const inputs = {
       png: source.get_bytes(),
@@ -105,13 +106,22 @@ describe("fitLocalImage", () => {
     source.free();
     expect(inputs.png.byteLength).toBeGreaterThan(512 * 1_024);
     for (const [name, bytes] of Object.entries(inputs)) {
-      const fitted = await fitLocalImage(name, bytes, signal);
+      const { bytes: fitted, shrunk } = await fitLocalImage(
+        name,
+        bytes,
+        signal,
+      );
       expect(isJpeg(fitted), name).toBe(true);
       expect(fitted.byteLength).toBeLessThanOrEqual(maximumLocalImageViewBytes);
       const { width, height } = decoded(fitted);
       expect([width, height], name).toEqual(
         name === "gif" ? [1, 1] : [512, 384],
       );
+      if (name === "gif") expect(shrunk).toBeUndefined();
+      else
+        expect(shrunk).toBe(
+          "Shrunk to 512 x 384 pixels; the original is 1200 x 900. If you need finer detail, crop the original file and read the crop.",
+        );
     }
     // Three 1,200 x 900 encodes plus the GIF fixture exceed 5 s at 25% CPU
     // (measured at 5.9 s); retain room for loaded gate runners.
@@ -126,33 +136,46 @@ describe("fitLocalImage", () => {
     );
   });
 
-  it("steps down to a smaller edge when 512 px is still over budget", async () => {
-    // Raw noise at 512 px is over 100 KB as a quality-80 JPEG, so a smaller step wins.
-    const source = image(512, 512);
-    const fitted = await fitLocalImage("noise.png", source.get_bytes(), signal);
+  it("steps down to a smaller edge when 1024 px is still over budget", async () => {
+    // Raw noise at 1024 px is over the budget as a quality-80 JPEG, so a smaller step wins.
+    const source = image(1_024, 1_024);
+    const { bytes: fitted } = await fitLocalImage(
+      "noise.png",
+      source.get_bytes(),
+      signal,
+    );
     source.free();
     expect(fitted.byteLength).toBeLessThanOrEqual(maximumLocalImageViewBytes);
-    expect(decoded(fitted).width).toBeLessThan(512);
+    expect(decoded(fitted).width).toBeLessThan(1_024);
   });
 
   it("blends transparency over white", async () => {
     const clear = image(8, 8, 0);
-    const fitted = await fitLocalImage("clear.png", clear.get_bytes(), signal);
+    const { bytes: fitted } = await fitLocalImage(
+      "clear.png",
+      clear.get_bytes(),
+      signal,
+    );
     clear.free();
     const { pixels } = decoded(fitted);
     expect(Math.min(...pixels.subarray(0, 3))).toBeGreaterThan(245);
   });
 
   it("applies the JPEG EXIF orientation", async () => {
-    const source = image(40, 20);
+    const source = image(4_000, 2_000);
     const jpeg = source.get_bytes_jpeg(90);
     source.free();
-    const fitted = await fitLocalImage(
+    const { bytes: fitted, shrunk } = await fitLocalImage(
       "phone.jpg",
       withOrientation(jpeg, 6),
       signal,
     );
-    expect(decoded(fitted)).toMatchObject({ width: 20, height: 40 });
+    const { width, height } = decoded(fitted);
+    expect(height).toBe(width * 2);
+    // Both sizes are the upright ones, so the shape is the same in both.
+    expect(shrunk).toContain(
+      `Shrunk to ${String(width)} x ${String(height)} pixels; the original is 2000 x 4000.`,
+    );
   });
 
   it("refuses an undecodable image instead of passing it through", async () => {
@@ -194,5 +217,61 @@ describe("fitLocalImage", () => {
     await expect(
       fitLocalImage("late.png", png, cancelled.signal),
     ).rejects.toThrow("cancelled");
+  });
+});
+
+describe("images for one provider", () => {
+  const webp = () =>
+    Buffer.from(image(40, 30).get_bytes_webp()).toString("base64");
+  const chat = (data: string) => [
+    {
+      role: "user" as const,
+      content: [
+        { type: "text" as const, text: "Look" },
+        { type: "image" as const, mimeType: "image/webp", data },
+      ],
+      timestamp: 0,
+    },
+  ];
+  const signal = new AbortController().signal;
+
+  it("sends Groq a WebP picture as JPEG and leaves the chat as it was", async () => {
+    const messages = chat(webp());
+    const before = structuredClone(messages);
+    const [sent] = await imagesForProvider(
+      { provider: "groq", input: ["text", "image"] },
+      messages,
+      signal,
+    );
+    const part = Array.isArray(sent?.content) ? sent.content[1] : undefined;
+    if (part?.type !== "image") throw new Error("The picture is missing");
+    expect(part.mimeType).toBe("image/jpeg");
+    const bytes = Buffer.from(part.data, "base64");
+    expect(isJpeg(bytes)).toBe(true);
+    expect(decoded(bytes)).toMatchObject({ width: 40, height: 30 });
+    expect(messages).toEqual(before);
+  });
+
+  it("sends other providers the WebP picture itself", async () => {
+    const messages = chat(webp());
+    expect(
+      await imagesForProvider(
+        { provider: "mistral", input: ["text", "image"] },
+        messages,
+        signal,
+      ),
+    ).toEqual(messages);
+  });
+
+  it("leaves a picture nobody can read to Groq, and stops when cancelled", async () => {
+    const groq = {
+      provider: "groq",
+      input: ["text" as const, "image" as const],
+    };
+    const broken = chat("AAAA");
+    expect(await imagesForProvider(groq, broken, signal)).toEqual(broken);
+    await expect(
+      imagesForProvider(groq, chat(webp()), AbortSignal.abort()),
+    ).rejects.toThrow();
   });
 });

@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { PassThrough } from "node:stream";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -66,7 +67,7 @@ async function writeEntry(name: string, text: string) {
 }
 
 const interaction = (answer = "browser"): AuthInteraction => ({
-  signal: AbortSignal.timeout(5_000),
+  signal: AbortSignal.timeout(hangLimitMs),
   prompt: () => Promise.resolve(answer),
   notify: () => undefined,
 });

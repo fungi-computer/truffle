@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { createHash } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -118,7 +119,11 @@ describe("without an extension", () => {
     ).toEqual(["api_key"]);
     // A turn is refused with the same honest wording, and writes nothing.
     await expect(
-      acquireSubscriptionTurn(models, "anthropic", AbortSignal.timeout(5_000)),
+      acquireSubscriptionTurn(
+        models,
+        "anthropic",
+        AbortSignal.timeout(hangLimitMs),
+      ),
     ).rejects.toThrow(inactiveSubscriptionNotice);
     expect(await bytes()).toBe(before);
   });
@@ -133,7 +138,7 @@ describe("without an extension", () => {
     });
     try {
       await expect(
-        host.effectiveModel("main", AbortSignal.timeout(5_000)),
+        host.effectiveModel("main", AbortSignal.timeout(hangLimitMs)),
       ).rejects.toThrow(`Anthropic: ${inactiveSubscriptionNotice}`);
     } finally {
       await host.close();
@@ -149,7 +154,7 @@ describe("without an extension", () => {
           credentialPath,
           output: new PassThrough(),
           interaction: {
-            signal: AbortSignal.timeout(5_000),
+            signal: AbortSignal.timeout(hangLimitMs),
             prompt: () => Promise.reject(new Error("must not prompt")),
             notify: () => undefined,
           } satisfies AuthInteraction,
@@ -166,7 +171,7 @@ describe("without an extension", () => {
       credentialPath,
       output,
       interaction: {
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(hangLimitMs),
         prompt: (prompt) =>
           Promise.resolve(
             prompt.type === "select" ? (prompt.options[0]?.id ?? "") : "",
@@ -216,7 +221,7 @@ describe("with an extension that supplies the slot", () => {
     const turn = await acquireSubscriptionTurn(
       models,
       "anthropic",
-      AbortSignal.timeout(5_000),
+      AbortSignal.timeout(hangLimitMs),
     );
     try {
       await expect(turn.models.getAuth("anthropic")).resolves.toMatchObject({

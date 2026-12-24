@@ -21,7 +21,11 @@ import {
   sep,
 } from "node:path";
 import { correlationKey } from "@fungi.computer/cairn";
-import { FilesEditError, type FilesPort } from "@fungi.computer/knapsack";
+import {
+  FilesEditError,
+  maximumSkippedPaths,
+  type FilesPort,
+} from "@fungi.computer/knapsack";
 import { SearchVisibility } from "@fungi.computer/knapsack/files-search";
 import {
   imageReadResult,
@@ -31,6 +35,7 @@ import {
 } from "@fungi.computer/knapsack/files-read";
 import type { InvocationContext } from "@fungi.computer/mycelium";
 import type { LocalPermissionMode } from "./private-local-permission-mode.js";
+import { setImmediate } from "node:timers/promises";
 import { RE2JS } from "re2js";
 import { createPrivateFilesPatch } from "./private-files-patch.js";
 import {
@@ -59,7 +64,15 @@ class ReadOnlyFilesRefusal extends FilesEditError {
   }
 }
 
-const maximumFileBytes = 128 * 1_024;
+/**
+ * The largest text file an edit changes and a search reads whole. An edit of
+ * 8 MiB holds the service for about a third of a second.
+ */
+const maximumFileBytes = 8 * 1_024 * 1_024;
+/** A NUL byte in this first part marks a binary file, as git and grep judge. */
+const binarySniffBytes = 8_192;
+/** Search lets other chats go on after this much text. */
+const searchTurnCharacters = 1_024 * 1_024;
 
 /**
  * Hidden scan work for one glob or grep: directory entries admitted to the
@@ -243,19 +256,25 @@ function lineMatcher(
   return (line) => line.toLowerCase().includes(foldedPattern);
 }
 
-function appendMatchingLines(
+async function appendMatchingLines(
   matches: Found[],
   path: string,
   content: string,
   matchesLine: LineMatcher,
   limit: number,
   context: InvocationContext,
-): boolean {
+): Promise<boolean> {
+  let unbroken = 0;
   const lines = content.split(/\r\n|\n|\r/u);
   if (content.endsWith("\n") || content.endsWith("\r")) lines.pop();
 
   for (const [index, line] of lines.entries()) {
     checkCancellation(context);
+    unbroken += line.length;
+    if (unbroken >= searchTurnCharacters) {
+      unbroken = 0;
+      await setImmediate();
+    }
     if (!matchesLine(line)) continue;
     if (matches.length === limit) return true;
     matches.push({ path, line: index + 1, text: line });
@@ -381,17 +400,13 @@ async function replaceChecked(
     const leaf = join(held, basename(path.resolved));
     const original = await readHeldLeaf(leaf, path, context);
     if (original.content !== input.expectedContent)
-      throw new FilesEditError(
-        "conflict",
-        input.path,
-        "File changed since it was read; read it again before editing",
-      );
+      throw changedSinceRead(input.path);
     const content = utf8.encode(input.content);
     if (content.byteLength > maximumFileBytes) {
       throw new FilesEditError(
         "file-too-large",
         input.path,
-        `Result exceeds ${String(maximumFileBytes)} bytes; use files.patch for a small change`,
+        `Result exceeds ${String(maximumFileBytes)} bytes; change it with a command instead`,
       );
     }
     checkCancellation(context);
@@ -433,6 +448,12 @@ async function replaceChecked(
         current.ino !== original.metadata.ino
       )
         throw new Error(`Files path changed during replace: ${path.requested}`);
+      // Another program wrote to the same file since this edit read it.
+      if (
+        current.size !== original.metadata.size ||
+        current.mtimeMs !== original.metadata.mtimeMs
+      )
+        throw changedSinceRead(input.path);
       await rename(temporary, leaf);
     } catch (cause) {
       await discardStaged(temporary, cause);
@@ -443,6 +464,13 @@ async function replaceChecked(
     await folder.close();
   }
 }
+
+const changedSinceRead = (path: string) =>
+  new FilesEditError(
+    "conflict",
+    path,
+    "File changed since it was read; read it again before editing",
+  );
 
 /** The held folder's leaf, opened without following a symlink, and its whole text. */
 async function readHeldLeaf(
@@ -630,15 +658,12 @@ async function readPage(
             ),
           );
         // Every image is shrunk here, before it becomes an image part.
-        return imageReadResult(
+        const { bytes, shrunk } = await fitLocalImage(
           path.requested,
-          "image/jpeg",
-          await fitLocalImage(
-            path.requested,
-            await readBytesAt(file, path, 0, file.size, context),
-            context.signal,
-          ),
+          await readBytesAt(file, path, 0, file.size, context),
+          context.signal,
         );
+        return imageReadResult(path.requested, "image/jpeg", bytes, shrunk);
       }
     }
     const requestedBytes = Math.min(limit, file.size - offset);
@@ -691,7 +716,8 @@ async function readOpenText(
       `Files path exceeds the ${String(maximumFileBytes)}-byte bound: ${path.requested}`,
     );
   }
-  const buffer = Buffer.alloc(maximumFileBytes + 1);
+  // What is written to a growing log after it was opened is not read.
+  const buffer = Buffer.alloc(file.size);
   let bytesRead = 0;
   while (bytesRead < buffer.byteLength) {
     checkCancellation(context);
@@ -704,25 +730,37 @@ async function readOpenText(
     if (next.bytesRead === 0) break;
     bytesRead += next.bytesRead;
   }
-  if (bytesRead > maximumFileBytes) {
-    throw new FilesTextError(
-      `Files path exceeds the ${String(maximumFileBytes)}-byte bound: ${path.requested}`,
-    );
-  }
   return decodeUtf8(buffer.subarray(0, bytesRead), path.requested).content;
 }
 
-async function readGrepCandidate(
+/** One file of a search: its text, or why its lines are not searched. */
+type Candidate =
+  | Readonly<{ kind: "text"; content: string }>
+  | Readonly<{ kind: "binary" | "too-large" | "unreadable" | "out-of-scan" }>;
+
+/** Read one search candidate; text that is not valid UTF-8 counts as binary. */
+async function readCandidate(
   path: RootedPath,
   context: InvocationContext,
-): Promise<string | undefined> {
+  admitBytes: (bytes: number) => boolean = () => true,
+): Promise<Candidate> {
   try {
-    return await readBoundedText(path, context);
+    const file = await openRegularFile(path, context);
+    try {
+      const head = await readBytesAt(file, path, 0, binarySniffBytes, context);
+      // Pictures, archives and builds must not use up the scan of the text.
+      if (head.includes(0)) return { kind: "binary" };
+      if (file.size > maximumFileBytes) return { kind: "too-large" };
+      if (!admitBytes(file.size)) return { kind: "out-of-scan" };
+      return { kind: "text", content: await readOpenText(file, path, context) };
+    } finally {
+      await file.handle.close();
+    }
   } catch (cause) {
     checkCancellation(context);
-    if (cause instanceof FilesTextError) return undefined;
+    if (cause instanceof FilesTextError) return { kind: "binary" };
     console.error("Local file search candidate unavailable", cause);
-    return undefined;
+    return { kind: "unreadable" };
   }
 }
 
@@ -749,7 +787,8 @@ async function readGitignore(
     if (cause instanceof FilesPathError) return undefined;
     throw cause;
   }
-  return await readGrepCandidate({ requested: candidate, resolved }, context);
+  const file = await readCandidate({ requested: candidate, resolved }, context);
+  return file.kind === "text" ? file.content : undefined;
 }
 
 function visiblePath(
@@ -837,7 +876,7 @@ async function grepFile(
 ): Promise<SearchOutput> {
   const matches: Found[] = [];
   const content = await readBoundedText(target, context);
-  const limited = appendMatchingLines(
+  const limited = await appendMatchingLines(
     matches,
     input.path,
     content,
@@ -913,6 +952,13 @@ async function searchTree(
         )
       : undefined;
   const results: Found[] = [];
+  const skipped: string[] = [];
+  const found = (truncated: SearchOutput["truncated"]): SearchOutput => {
+    const output = { path: input.path, results, truncated };
+    if (skipped.length === 0) return output;
+    const paths = skipped.slice(0, maximumSkippedPaths);
+    return { ...output, skipped: { count: skipped.length, paths } };
+  };
   const budget = new ScanBudget(bounds);
   for await (const entry of walkFiles(
     root,
@@ -938,33 +984,31 @@ async function searchTree(
       });
       continue;
     }
-    // Directories, special files, oversized files and non-text files hold no
-    // searchable lines; skipping them is not a cut of the scan.
-    if (!entry.isFile || entry.size > maximumFileBytes) continue;
-    if (!budget.admitBytes(entry.size)) break;
-    const content = await readGrepCandidate(
+    // Directories, special files and binary files hold no searchable lines;
+    // skipping them is not a cut of the scan. Any other file is named.
+    if (!entry.isFile) continue;
+    const file = await readCandidate(
       { requested: path, resolved: entry.resolvedPath },
       context,
+      (bytes) => budget.admitBytes(bytes),
     );
-    if (content === undefined) continue;
+    if (file.kind === "out-of-scan") break;
+    if (file.kind === "too-large" || file.kind === "unreadable")
+      skipped.push(path);
+    if (file.kind !== "text") continue;
     if (
-      appendMatchingLines(
+      await appendMatchingLines(
         results,
         path,
-        content,
+        file.content,
         matchesLine,
         input.limit,
         context,
       )
-    ) {
-      return { path: input.path, results, truncated: "limit" };
-    }
+    )
+      return found("limit");
   }
-  return {
-    path: input.path,
-    results,
-    truncated: budget.exhausted ? "scan" : null,
-  };
+  return found(budget.exhausted ? "scan" : null);
 }
 
 async function searchPath(
@@ -1049,6 +1093,7 @@ export async function createPrivateInvocationFilesPort(
   );
   const write = createWriteQueue();
   const port: FilesPort = {
+    maximumEditBytes: maximumFileBytes,
     assertEditable(requested) {
       if (mode() === "read-only") throw new ReadOnlyFilesRefusal(requested);
     },

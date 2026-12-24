@@ -94,11 +94,12 @@ export function createMcpFormSession() {
                   return { kind: "refused", reason: "not-pending" };
                 if (input.decision === "always-allow")
                   entry.alwaysAllow?.("prefix");
-                const answer = {
+                const answer: Parameters<Approvals["answer"]>[0] = {
                   recordId: entry.approval.record.recordId,
                   decision: input.decision === "deny" ? "deny" : "approve",
                   expectedRevision: input.expectedRevision,
-                } satisfies Parameters<Approvals["answer"]>[0];
+                  fingerprint: input.fingerprint ?? null,
+                };
                 const result = await entry.approvals.answer(
                   input.denialNote === undefined
                     ? answer

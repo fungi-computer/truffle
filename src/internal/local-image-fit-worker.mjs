@@ -14,7 +14,7 @@ import {
  *
  * workerData: { bytes: Uint8Array, orientation: number | undefined,
  *   dimensions: readonly number[], quality: number, maxBytes: number }
- * Reply: { kind: "fitted", bytes } | { kind: "undecodable" } | { kind: "over-budget" }
+ * Reply: { kind: "fitted", bytes, shown: { width, height } } | { kind: "undecodable" } | { kind: "over-budget" }
  */
 
 /**
@@ -99,7 +99,10 @@ function encodeAt(source, dimension, orientation, quality) {
   const oriented = upright(scaled, orientation);
   const flat = opaque(oriented);
   try {
-    return flat.get_bytes_jpeg(quality);
+    return {
+      bytes: flat.get_bytes_jpeg(quality),
+      shown: { width: flat.get_width(), height: flat.get_height() },
+    };
   } finally {
     for (const image of new Set([scaled, oriented, flat])) image.free();
   }
@@ -116,13 +119,14 @@ function fit(input) {
   }
   try {
     for (const dimension of input.dimensions) {
-      const bytes = encodeAt(
+      const encoded = encodeAt(
         source,
         dimension,
         input.orientation,
         input.quality,
       );
-      if (bytes.byteLength <= input.maxBytes) return { kind: "fitted", bytes };
+      if (encoded.bytes.byteLength <= input.maxBytes)
+        return { kind: "fitted", ...encoded };
     }
     return { kind: "over-budget" };
   } finally {

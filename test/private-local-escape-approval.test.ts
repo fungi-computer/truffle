@@ -120,26 +120,20 @@ async function fixture() {
 it("approval claims one unsandboxed git commit; a second approval does not dispatch", async () => {
   const { root, ledger, host, human, stage } = await fixture();
   const record = await stage("approved-once");
-  expect(
-    ledger.answer(
-      {
-        recordId: record.recordId,
-        decision: "approve",
-        expectedRevision: record.revision,
-      },
-      human,
-    ),
-  ).toMatchObject({ kind: "answered" });
-  expect(
-    ledger.answer(
-      {
-        recordId: record.recordId,
-        decision: "approve",
-        expectedRevision: record.revision,
-      },
-      human,
-    ),
-  ).toMatchObject({ kind: "refused" });
+  const shown = await ledger.review(record.recordId, human);
+  if (shown.kind !== "review") throw new Error(shown.reason);
+  const approval = {
+    recordId: record.recordId,
+    decision: "approve" as const,
+    expectedRevision: record.revision,
+    fingerprint: shown.fingerprint,
+  };
+  expect(await ledger.answer(approval, human)).toMatchObject({
+    kind: "answered",
+  });
+  expect(await ledger.answer(approval, human)).toMatchObject({
+    kind: "refused",
+  });
   expect(await ledger.apply(record.recordId, host)).toMatchObject({
     kind: "applied",
   });
@@ -154,7 +148,7 @@ it("approval claims one unsandboxed git commit; a second approval does not dispa
 it("deny and a changed mode refuse an escaped commit without changing Git history", async () => {
   const { root, ledger, host, human, stage, changeMode } = await fixture();
   const denied = await stage("denied");
-  ledger.answer(
+  await ledger.answer(
     {
       recordId: denied.recordId,
       decision: "deny",
@@ -166,14 +160,19 @@ it("deny and a changed mode refuse an escaped commit without changing Git histor
     kind: "refused",
   });
   const changed = await stage("changed");
-  ledger.answer(
-    {
-      recordId: changed.recordId,
-      decision: "approve",
-      expectedRevision: changed.revision,
-    },
-    human,
-  );
+  const shown = await ledger.review(changed.recordId, human);
+  if (shown.kind !== "review") throw new Error(shown.reason);
+  expect(
+    await ledger.answer(
+      {
+        recordId: changed.recordId,
+        decision: "approve",
+        expectedRevision: changed.revision,
+        fingerprint: shown.fingerprint,
+      },
+      human,
+    ),
+  ).toMatchObject({ kind: "answered" });
   changeMode();
   expect(await ledger.apply(changed.recordId, host)).toMatchObject({
     kind: "refused",

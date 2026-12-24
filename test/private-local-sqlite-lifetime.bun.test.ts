@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import type { z } from "zod";
@@ -109,7 +110,7 @@ test.skipIf(process.platform !== "linux")(
       let phase = "seeding";
       async function call(path: string, payload?: FixtureRequest) {
         const started = performance.now();
-        const deadline = AbortSignal.timeout(2_000);
+        const deadline = AbortSignal.timeout(hangLimitMs);
         const method = payload === undefined ? "GET" : "POST";
         const request = `Fixture ${phase} ${method} ${path}`;
         let status: number | undefined;
@@ -240,7 +241,7 @@ test.skipIf(process.platform !== "linux")(
               databasePath: selected.databasePath,
               sessionId: selected.sessionId,
             },
-            { signal: AbortSignal.timeout(2_000) },
+            { signal: AbortSignal.timeout(hangLimitMs) },
           )
           .catch((cause: unknown) => {
             throw new Error(
@@ -277,7 +278,7 @@ test.skipIf(process.platform !== "linux")(
             databasePath: paths[0],
             sessionId: selections[0]?.sessionId,
           },
-          { signal: AbortSignal.timeout(2_000) },
+          { signal: AbortSignal.timeout(hangLimitMs) },
         )
         .catch((cause: unknown) => {
           throw new Error("Fixture watched-session connection failed", {

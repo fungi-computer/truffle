@@ -1,3 +1,4 @@
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import { expect, it } from "bun:test";
 import * as acp from "@agentclientprotocol/sdk";
 import assert from "node:assert/strict";
@@ -130,7 +131,7 @@ async function withFormService(
     eventSource: ObservedEventSource,
   });
   try {
-    const deadline = AbortSignal.timeout(10_000);
+    const deadline = AbortSignal.timeout(hangLimitMs);
     while ((await manager.status()) === undefined)
       await scheduler.wait(10, { signal: deadline });
     await run({
@@ -282,6 +283,7 @@ it.each(["approve", "deny"] as const)(
           id: form.id,
           decision,
           expectedRevision: form.approval.record.revision,
+          fingerprint: form.approval.fingerprint ?? null,
         };
         const selection = {
           invocationRoot: root,
@@ -381,6 +383,7 @@ it("UI close does not decide the durable record; a rebound live UI may answer it
         id: form.id,
         decision: "approve",
         expectedRevision: form.approval.record.revision,
+        fingerprint: form.approval.fingerprint ?? null,
       };
       await assert.rejects(
         connection.session

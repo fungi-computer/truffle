@@ -142,12 +142,10 @@ it.each(["host", "worker", "service"] as const)(
         delivery: "followUp",
       });
       await expect
-        .poll(
-          async () =>
-            (await session.read()).attention.some(
-              (item) => item.kind === "question",
-            ),
-          { timeout: 5_000 },
+        .poll(async () =>
+          (await session.read()).attention.some(
+            (item) => item.kind === "question",
+          ),
         )
         .toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 1_000));

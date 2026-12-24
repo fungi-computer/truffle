@@ -173,6 +173,7 @@ it.each([
             id: form.id,
             decision: decision === "duplicate" ? "approve" : decision,
             expectedRevision: form.approval.record.revision,
+            fingerprint: form.approval.fingerprint ?? null,
           };
           await session
             .extension(mcpFormApprovalContract.id)
@@ -296,20 +297,26 @@ it.each([false, true])(
       });
       if (staged.kind !== "record") throw new Error("No approval");
       if (approved) {
+        const owner = {
+          kind: "human" as const,
+          memberId: "owner",
+          role: "owner" as const,
+          actingForAgent: false,
+          mayUseOperation: true,
+        };
+        const shown = await ledger.review(staged.record.recordId, owner);
+        if (shown.kind !== "review") throw new Error(shown.reason);
         expect(
-          ledger.answer(
-            {
-              recordId: staged.record.recordId,
-              expectedRevision: staged.record.revision,
-              decision: "approve",
-            },
-            {
-              kind: "human",
-              memberId: "owner",
-              role: "owner",
-              actingForAgent: false,
-              mayUseOperation: true,
-            },
+          (
+            await ledger.answer(
+              {
+                recordId: staged.record.recordId,
+                expectedRevision: staged.record.revision,
+                decision: "approve",
+                fingerprint: shown.fingerprint,
+              },
+              owner,
+            )
           ).kind,
         ).toBe("answered");
       }

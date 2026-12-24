@@ -77,6 +77,7 @@ export const mcpFormApprovalContract = {
         id: Schema.String,
         decision: Schema.Literals(["approve", "deny", "always-allow"]),
         expectedRevision: ApprovalAnswerInputSchema.fields.expectedRevision,
+        fingerprint: ApprovalAnswerInputSchema.fields.fingerprint,
         denialNote: Schema.optionalKey(ApprovalDenialNoteSchema),
       }),
       output: answerResult,

@@ -47,6 +47,7 @@ import {
 } from "node:path";
 import { createHash } from "node:crypto";
 import type { LocalModelStreamObserver } from "./private-local-service-trace.js";
+import { imagesForProvider } from "./local-image-fit.js";
 import { yieldToEventLoop } from "./private-local-event-loop-yield.js";
 import { z } from "zod";
 import {
@@ -1307,7 +1308,14 @@ export function createPrivateLocalModelSource(
                     onResponse(response, normalizeModel(model));
                 const upstream = turn.models.streamSimple(
                   selected,
-                  normalizeContext(context),
+                  normalizeContext({
+                    ...context,
+                    messages: await imagesForProvider(
+                      selected,
+                      context.messages,
+                      options?.signal ?? signal,
+                    ),
+                  }),
                   requestOptions,
                 );
                 for await (const event of upstream) {
@@ -2042,10 +2050,13 @@ export async function openPrivateLocalRuntimeHost(
             directory: projectDirectory,
             storage: store,
           });
+    // What each waiting command's card shows beside its record.
+    const escapeReviews = new Map<string, string>();
     const escapeLedger = new ApprovalLedger({
       owner: createPrivateSqliteOwner(database),
       home: { kind: "local", id: agentId },
       now: Date.now,
+      shownBeside: (recordId) => escapeReviews.get(recordId) ?? null,
     });
     // This host has not admitted calls yet; recover every prior owner claim.
     while (escapeLedger.recoverClaims().length > 0) {
@@ -2265,6 +2276,7 @@ export async function openPrivateLocalRuntimeHost(
             ? gitGrantFor(cwd, executionPath)
             : undefined,
         );
+        escapeReviews.set(pending.recordId, JSON.stringify(review));
         const decision = Promise.withResolvers<undefined>();
         const wake = () => {
           decision.resolve(undefined);
@@ -2328,6 +2340,7 @@ export async function openPrivateLocalRuntimeHost(
           escapeWaiters.delete(pending.recordId);
           escapeLedger.withdraw(pending.recordId);
           ruleIntents.delete(pending.recordId);
+          escapeReviews.delete(pending.recordId);
           await localTools.withdrawApproval(pending.recordId);
         }
       };

@@ -3,6 +3,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -10,6 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import {
+  appendFileSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -24,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { PhotonImage } from "@cf-wasm/photon/node";
 import type { InvocationContext } from "@fungi.computer/mycelium";
 import {
+  edit,
   Knapsack,
   listInputSchema,
   globInputSchema,
@@ -203,7 +206,7 @@ describe("private invocation Files port", () => {
     const root = await temporaryDirectory("files-image");
     const port = await createPrivateInvocationFilesPort(root);
     // Banded noise: busy enough to stay above 512 KiB as a PNG, smooth
-    // enough to fit the budget at 512 px.
+    // enough to fit the budget at 768 px.
     const pixels = new Uint8Array(1_200 * 900 * 4);
     for (let index = 0; index < pixels.length; index += 1)
       pixels[index] =
@@ -234,12 +237,12 @@ describe("private invocation Files port", () => {
       );
       if (!("image" in read)) throw new Error(`${name} was not an image`);
       expect(read.image.mimeType).toBe("image/jpeg");
-      expect(read.image.bytes).toBeLessThanOrEqual(100 * 1_024);
+      expect(read.image.bytes).toBeLessThanOrEqual(256 * 1_024);
       const fitted = PhotonImage.new_from_byteslice(
         Buffer.from(read.image.data, "base64"),
       );
       expect(Math.max(fitted.get_width(), fitted.get_height())).toBe(
-        name === "c.gif" ? 1 : 512,
+        name === "c.gif" ? 1 : 768,
       );
       fitted.free();
     }
@@ -248,7 +251,13 @@ describe("private invocation Files port", () => {
       port.read({ path: "gif.txt", offset: 0, limit: 4 }, invocation()),
     ).resolves.toMatchObject({ content: "GIF8", truncated: true });
     const result = await direct(root, "read", { path: "a.png", limit: 4 });
-    expect(result).toMatchObject({ mimeType: "image/jpeg" });
+    const originalSize: unknown = expect.stringContaining(
+      "the original is 1200 x 900",
+    );
+    expect(result).toMatchObject({
+      mimeType: "image/jpeg",
+      shrunk: originalSize,
+    });
     const signature = Buffer.from([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
     ]);
@@ -361,6 +370,38 @@ describe("private invocation Files port", () => {
       port.read({ path: "note.txt", offset: 0, limit: 64 }, invocation()),
     ).rejects.toThrow("Files path changed during read: note.txt");
     expect(swapped).toBe(true);
+  });
+
+  it("keeps lines another program adds while an edit is being written", async () => {
+    const root = await temporaryDirectory("files-append");
+    const target = join(root, "service.log");
+    await writeFile(target, "started\n");
+    const port = await createPrivateInvocationFilesPort(
+      root,
+      undefined,
+      {
+        // Asked after the edit read the file and before it replaces it.
+        assertWrite: () => {
+          appendFileSync(target, "request\n");
+        },
+        launch: () => undefined,
+        hiddenRecords: () => [],
+      },
+      () => "workspace",
+    );
+
+    await expect(
+      port.replace(
+        {
+          path: "service.log",
+          expectedContent: "started\n",
+          content: "begun\n",
+        },
+        invocation(),
+      ),
+    ).rejects.toThrow("File changed since it was read");
+    expect(await readFile(target, "utf8")).toBe("started\nrequest\n");
+    expect(await readdir(root)).toEqual(["service.log"]);
   });
 
   it("lists only the checked directory, even when it is swapped for a symlink before opening", async () => {
@@ -681,10 +722,14 @@ describe("private invocation Files port", () => {
     expect(result.truncated).toBeNull();
   });
 
-  it("keeps useful directory grep results past oversized, invalid and unreadable files without calling that truncation", async () => {
+  it("names the files a directory grep could not search and passes over binary ones", async () => {
     const root = await temporaryDirectory("files-grep-incomplete");
     await Promise.all([
-      writeFile(join(root, "00-oversized.txt"), Buffer.alloc(128 * 1_024 + 1)),
+      writeFile(
+        join(root, "00-oversized.txt"),
+        Buffer.alloc(8 * 1_024 * 1_024 + 1, "x"),
+      ),
+      writeFile(join(root, "00-picture.bin"), Buffer.alloc(9 * 1_024 * 1_024)),
       writeFile(join(root, "01-invalid.txt"), Buffer.from([0xff])),
       writeFile(join(root, "99-match.txt"), "a useful needle\n"),
     ]);
@@ -708,13 +753,76 @@ describe("private invocation Files port", () => {
       path: ".",
       results: [{ path: "99-match.txt", line: 1, text: "a useful needle" }],
       truncated: null,
+      skipped: { count: 2, paths: ["00-oversized.txt", "02-unreadable.txt"] },
+    });
+    await expect(
+      directText(root, "grep", { path: ".", pattern: "absent" }),
+    ).resolves.toBe(
+      "[not searched: 2 files too large or unreadable: 00-oversized.txt, 02-unreadable.txt; search them with a command]",
+    );
+  });
+
+  it("finds a line in a file of a few MiB and edits it without holding up the host", async () => {
+    const root = await temporaryDirectory("files-large");
+    const line = `${"generated ".repeat(10)}\n`;
+    const half = line.repeat(20_000);
+    await writeFile(join(root, "large.txt"), `${half}the needle\n${half}`);
+    const port = await createPrivateInvocationFilesPort(root);
+    const search = { path: ".", pattern: "needle", limit: 10 };
+    await expect(
+      grepIn(port, { ...search, regex: true, ignoreCase: false }, invocation()),
+    ).resolves.toEqual({
+      path: ".",
+      results: [{ path: "large.txt", line: 20_001, text: "the needle" }],
+      truncated: null,
+    });
+    await expect(
+      edit(
+        port,
+        { path: "large.txt", oldText: "the needle", newText: "the thread" },
+        invocation(),
+      ),
+    ).resolves.toMatchObject({ firstChangedLine: 20_001 });
+    expect(await readFile(join(root, "large.txt"), "utf8")).toBe(
+      `${half}the thread\n${half}`,
+    );
+  });
+
+  it("does not spend the scan of the text on binary files", async () => {
+    const root = await temporaryDirectory("files-scan-binary");
+    await Promise.all([
+      writeFile(join(root, "a.bin"), Buffer.alloc(4_096)),
+      writeFile(join(root, "b.txt"), "needle\n"),
+    ]);
+    const port = await createPrivateInvocationFilesPort(root, {
+      candidates: 100,
+      bytes: 100,
+    });
+    await expect(
+      grepIn(
+        port,
+        {
+          path: ".",
+          pattern: "needle",
+          regex: false,
+          ignoreCase: false,
+          limit: 10,
+        },
+        invocation(),
+      ),
+    ).resolves.toMatchObject({
+      results: [{ path: "b.txt" }],
+      truncated: null,
     });
   });
 
   it("keeps direct oversized, invalid UTF-8, and unreadable failures explicit", async () => {
     const root = await temporaryDirectory("files-grep-direct-failures");
     await Promise.all([
-      writeFile(join(root, "oversized.txt"), Buffer.alloc(128 * 1_024 + 1)),
+      writeFile(
+        join(root, "oversized.txt"),
+        Buffer.alloc(8 * 1_024 * 1_024 + 1),
+      ),
       writeFile(join(root, "invalid.txt"), Buffer.from([0xff])),
       writeFile(join(root, "unreadable.txt"), "needle\n"),
     ]);
@@ -734,7 +842,7 @@ describe("private invocation Files port", () => {
       );
 
     await expect(grep("oversized.txt")).rejects.toThrow(
-      "Files path exceeds the 131072-byte bound",
+      "Files path exceeds the 8388608-byte bound",
     );
     await expect(grep("invalid.txt")).rejects.toThrow(
       "Files path is not valid UTF-8",
