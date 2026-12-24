@@ -532,7 +532,6 @@ it.each([undefined, "parent/./helper"])(
       await fixture.owners.close();
     }
   },
-  30_000,
 );
 
 it("refuses helper folders outside the project or creator, protected state, and non-directories before creating anything", async () => {
@@ -652,7 +651,7 @@ it("shows a helper's Session in its creator's agents.status after agents.create 
   } finally {
     await fixture.owners.close();
   }
-}, 30_000);
+});
 
 it("refuses a create with a typed refusal when the creator's own folder is gone, creating nothing", async () => {
   const fixture = await folderCreationFixture();
@@ -717,8 +716,7 @@ it("Full access runs a real Agent command bare outside its folder without bwrap"
   } finally {
     await host.close();
   }
-  // ~1 s alone; measured 5.06 s in a full test:node run, past vitest's 5 s default.
-}, 30_000);
+});
 
 it("a fresh Agent defaults to Full access with the failed sandbox probe reason", async () => {
   const fixture = await sandboxProductionFixture();
@@ -1111,7 +1109,6 @@ it.runIf(process.platform === "linux")(
       await host.close();
     }
   },
-  30_000,
 );
 
 it
@@ -2044,4 +2041,4 @@ it("joins real Local control and recovers a committed create after its first Ses
   } finally {
     await reopenedOwners.close();
   }
-}, 30_000);
+});

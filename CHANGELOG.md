@@ -1,5 +1,35 @@
 # @fungi.computer/truffle
 
+## 0.27.2
+
+### Patch Changes
+
+- Changes since 0.27.1:
+
+  - fix(local): report cleanup failures through the usual log
+  - fix(local): write down why the local service died or could not start
+  - fix(local): keep the service up when a background command ends on a mac
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/cordyceps@0.5.5
+  - @fungi.computer/veil@0.15.0
+  - @fungi.computer/watchdog@0.4.4
+  - @fungi.computer/shiitake@0.28.2
+  - @fungi.computer/agar@0.49.5
+  - @fungi.computer/approvals@0.6.13
+  - @fungi.computer/bird-dog@0.3.28
+  - @fungi.computer/carrier@0.5.2
+  - @fungi.computer/shiitake-extensions@0.17.91
+  - @fungi.computer/zookeeper@0.1.88
+  - @fungi.computer/seam@0.2.31
+  - @fungi.computer/mycelium@0.6.36
+  - @fungi.computer/nacre@0.19.5
+  - @fungi.computer/knapsack@0.6.5
+  - @fungi.computer/session-wire@0.0.84
+  - @fungi.computer/graft@0.3.83
+
 ## 0.27.1
 
 ### Patch Changes

@@ -230,7 +230,6 @@ test.skipIf(process.platform === "win32")(
       await rm(root, { recursive: true, force: true });
     }
   },
-  20_000,
 );
 
 test.skipIf(process.platform === "win32")(

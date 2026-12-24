@@ -28,7 +28,7 @@ describe("stopping an embedded Local service", () => {
     const { stderr, code } = await run("handle");
     expect(stderr).toContain("deliberate fixture failure");
     expect(code).toBe(1);
-  }, 30_000);
+  });
 
   it("a process-wide SIGTERM with a Miniflare alive ends the process with 143 and no failure", async () => {
     // Why proofs stop their listener through the handle: Miniflare's exit hook
@@ -36,5 +36,5 @@ describe("stopping an embedded Local service", () => {
     const { stderr, code } = await run("signal");
     expect(code).toBe(143);
     expect(stderr).not.toContain("deliberate fixture failure");
-  }, 30_000);
+  });
 });

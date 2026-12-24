@@ -226,4 +226,4 @@ it("a saved Always allow git commit applies to a later -am; shell asks once", as
     database.close();
     await rm(root, { recursive: true, force: true });
   }
-}, 30_000);
+});

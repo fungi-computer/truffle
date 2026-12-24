@@ -149,7 +149,7 @@ test("Local source process persists its real version and SIGTERM lifecycle in pr
     }
     await rm(root, { recursive: true, force: true });
   }
-}, 20_000);
+});
 
 test("listener disposes diagnostics before removing registration and releasing its owner", async () => {
   const { createPrivateLocalServiceShutdown } =
@@ -387,4 +387,4 @@ test("an owned service keeps status and real turns working after a reported nati
       await rm(root, { recursive: true, force: true });
     }
   }
-}, 20_000);
+});

@@ -318,7 +318,6 @@ it.each(["completed", "failed", "cancelled"] as const)(
       await local.owners.close();
     }
   },
-  60_000,
 );
 
 it("refuses a Local reply that does not match work the parent sent", async () => {
@@ -396,7 +395,7 @@ it("refuses a Local reply that does not match work the parent sent", async () =>
   } finally {
     await local.owners.close();
   }
-}, 60_000);
+});
 
 it("steers a Local reply into the same active parent run at its safe boundary", async () => {
   const parentContexts: Context[] = [];
@@ -488,12 +487,11 @@ it("steers a Local reply into the same active parent run at its safe boundary", 
     childRelease.resolve(undefined);
     await local.owners.close();
   }
-}, 60_000);
+});
 
 it.each(["natural", "batched"] as const)(
   "lists created Agents in every conversation and excludes peers sent work (%s replies)",
   checkSubagentRoster,
-  60_000,
 );
 
 async function checkSubagentRoster(timing: "natural" | "batched") {
@@ -813,7 +811,7 @@ it("a created child sends followUp and steer back to its creator from delegated 
     await watched.close();
     await local.owners.close();
   }
-}, 60_000);
+});
 
 const branchQuestion = {
   id: "branch",

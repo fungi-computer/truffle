@@ -65,7 +65,7 @@ describe("private Local service manager", () => {
         await rm(root, { recursive: true, force: true });
       }
     }
-  }, 20_000);
+  });
   it.each([false, true])(
     "stopping a refused recorded service respects a live owner (%s)",
     async (liveOwner) => {
@@ -974,5 +974,4 @@ it.each([privateLocalServiceProtocol, privateLocalServiceProtocol + 1])(
       await rm(home, { recursive: true, force: true });
     }
   },
-  20_000,
 );

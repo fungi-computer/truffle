@@ -249,7 +249,6 @@ it.each([
       await rm(root, { recursive: true, force: true });
     }
   },
-  30_000,
 );
 
 it.each([false, true])(
@@ -345,5 +344,4 @@ it.each([false, true])(
       await rm(root, { recursive: true, force: true });
     }
   },
-  30_000,
 );

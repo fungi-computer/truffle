@@ -151,4 +151,4 @@ test("a SIGKILL in the middle of Stop all leaves the stopped Agents stopped and 
     first.kill("SIGKILL");
     second?.kill("SIGKILL");
   }
-}, 60_000);
+});

@@ -165,4 +165,4 @@ it("six children streaming a tool call do not starve the service's timers", asyn
   expect(maxGapMs).toBeLessThan(maximumTimerGapMs);
   expect(peakStrings - baselineStrings).toBeLessThan(maximumStringGrowth);
   expect(peakRss - baselineRss).toBeLessThan(maximumRssGrowthBytes);
-}, 60_000);
+});

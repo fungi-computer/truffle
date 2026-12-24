@@ -248,7 +248,7 @@ it("releases an Anthropic socket the server keeps open after message_stop", asyn
   } finally {
     server.close();
   }
-}, 60_000);
+});
 
 for (const api of ["pi-messages", "anthropic-messages"] as const) {
   for (const interruption of ["abort", "disconnect"] as const) {
@@ -334,7 +334,7 @@ for (const api of ["pi-messages", "anthropic-messages"] as const) {
       } finally {
         server.close();
       }
-    }, 60_000);
+    });
   }
 }
 

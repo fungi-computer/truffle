@@ -4,7 +4,7 @@ import {
 } from "./private-local-config-root.js";
 import { Worker } from "node:worker_threads";
 import { Buffer } from "node:buffer";
-import { constants } from "node:fs";
+import { constants, writeFileSync } from "node:fs";
 import { lstat, open, readdir, type FileHandle } from "node:fs/promises";
 import { totalmem } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
 import { privateLocalServiceVersion } from "./private-local-service-discovery.js";
 import { createLocalFailureLogger } from "./log-event.js";
+import { recordServiceWorkerDeath } from "./private-local-service-log.js";
 import { serviceTraceFileBytes } from "./private-local-service-trace.js";
 
 // The CLI packer embeds its worker digest so worker-only changes also change
@@ -107,6 +108,26 @@ async function countOpenFds(
     }
   }
   return undefined;
+}
+
+/**
+ * The client that started this service waits for a refusal it can show. A
+ * refusal the worker already wrote is more specific and is kept.
+ */
+function writeStartupRefusal(marker: string, reason: string): void {
+  try {
+    writeFileSync(
+      marker,
+      JSON.stringify({
+        message: `The service stopped while it was starting: ${reason}`,
+      }),
+      { flag: "wx", mode: 0o600 },
+    );
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "EEXIST")
+      return;
+    throw cause;
+  }
 }
 
 /** Freeze a bounded tail under a name that normal post-restart logging never overwrites. */
@@ -261,14 +282,42 @@ export async function runPrivateLocalServiceProcess(
     );
   };
   let timer: ReturnType<typeof setInterval> | undefined;
+  const reportStartupRefusal = (reason: string) => {
+    const marker = process.env.FUNGI_NATIVE_STARTUP_REFUSAL;
+    if (marker === undefined) return;
+    try {
+      writeStartupRefusal(marker, reason);
+    } catch (cause) {
+      logEvent("service-watchdog.startup-refusal", cause);
+    }
+  };
   process.on("SIGINT", onInterrupt);
   process.on("SIGTERM", onTerminate);
   try {
     await new Promise<void>((resolve, reject) => {
-      worker.once("error", reject);
+      let died = false;
+      const fail = (cause: unknown) => {
+        // An error is followed by its exit; the first one names the reason.
+        if (died) return;
+        died = true;
+        const reason = recordServiceWorkerDeath({
+          directory,
+          pid: process.pid,
+          version,
+          cause,
+          configRoot,
+        });
+        if (Atomics.load(state, 2) === 0n) reportStartupRefusal(reason);
+        reject(
+          cause instanceof Error
+            ? cause
+            : new Error("Local service worker failed", { cause }),
+        );
+      };
+      worker.once("error", fail);
       worker.once("exit", (code) => {
         if (code === 0) resolve();
-        else reject(new Error(`Local service worker exited (${String(code)})`));
+        else fail(new Error(`Local service worker exited (${String(code)})`));
       });
       timer = setInterval(
         () => {

@@ -152,7 +152,7 @@ describe("fungi stop", () => {
         signalProcessGroup(groupId, "SIGKILL");
       await service.close();
     }
-  }, 30_000);
+  });
 
   it("a listener with a stuck Agent exits on its own drain deadline and names that owner", async () => {
     const service = await serviceOwningASession("hang");
@@ -194,7 +194,7 @@ describe("fungi stop", () => {
       clearTimeout(timeout);
       await service.close();
     }
-  }, 15_000);
+  });
 
   it("stops a well-behaved service on SIGTERM without SIGKILL and clears service.json, its owner lock and its port", async () => {
     const service = await serviceOwningASession("drain");
@@ -210,7 +210,7 @@ describe("fungi stop", () => {
     } finally {
       await service.close();
     }
-  }, 30_000);
+  });
 
   it("kills a stopped process that cannot dispatch SIGTERM after about five seconds and clears its record, owner lock and port", async () => {
     const service = await serviceOwningASession("hang");
@@ -238,7 +238,7 @@ describe("fungi stop", () => {
     } finally {
       await service.close();
     }
-  }, 30_000);
+  });
 
   it("refuses to signal its own process, where an in-process listener runs", async () => {
     await assert.rejects(
@@ -269,5 +269,5 @@ describe("fungi stop", () => {
       signals.mockRestore();
       await service.close();
     }
-  }, 30_000);
+  });
 });

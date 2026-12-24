@@ -33,7 +33,7 @@ async function proveDeadline(durationMs: number) {
 
 test("Bun dispatch ignores its fetch idle timer and preserves command deadline output", async () => {
   await proveDeadline(12_000);
-}, 40_000);
+});
 
 test(
   `Bun execute survives a real ${String(commandDurationMs)}-millisecond command and returns partial output on deadline`,

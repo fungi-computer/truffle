@@ -139,12 +139,33 @@ function signalGroup(groupId: number, signal: "SIGKILL"): void {
   }
 }
 
+/** End the group one record names, unless it is not an orphan of ours. */
+async function reapRecordedGroup(
+  record: PrivateLocalProcessGroupRecord,
+  configRoot: PrivateLocalConfigRoot,
+): Promise<"owner-alive" | "reused" | "ended"> {
+  const service = await readGroupProcessStart(record.ownerPid);
+  if (service.kind === "running" && service.start === record.ownerStart)
+    return "owner-alive";
+  const leader = await readGroupProcessStart(record.groupId);
+  // A gone leader with living members still owns the group id: the kernel
+  // does not reuse a PID that is a live process group. A running leader
+  // must be the recorded one.
+  if (leader.kind === "running" && leader.start !== record.leaderStart)
+    return "reused";
+  signalGroup(record.groupId, "SIGKILL");
+  await signalSession(record.groupId, "KILL", configRoot);
+  return "ended";
+}
+
 /**
  * Kill the recorded groups of services that no longer run, then drop their
  * records. `owner` limits the sweep to one just-stopped service; omitted, it
  * covers every dead owner (service start). A live owner's groups are never
  * touched. A group whose leader PID now has a different start time was reused
- * and is left alone. Returns how many groups were signalled.
+ * and is left alone. Returns how many groups were signalled. A record that
+ * cannot be handled is logged and left for the next sweep: it never keeps the
+ * others from being handled, nor the service from starting or stopping.
  */
 export async function reapOrphanedProcessGroups(
   home: string,
@@ -156,8 +177,8 @@ export async function reapOrphanedProcessGroups(
   try {
     names = await readdir(directory(home));
   } catch (cause) {
-    if (isErrno(cause, "ENOENT")) return 0;
-    throw cause;
+    if (!isErrno(cause, "ENOENT")) logEvent("process-groups.list", cause);
+    return 0;
   }
   let reaped = 0;
   for (const name of names) {
@@ -170,7 +191,11 @@ export async function reapOrphanedProcessGroups(
       );
     } catch (cause) {
       logEvent("process-groups.record", cause);
-      await rm(path, { force: true });
+      await rm(path, { force: true, recursive: true }).catch(
+        (removal: unknown) => {
+          logEvent("process-groups.record-remove", removal);
+        },
+      );
       continue;
     }
     if (
@@ -178,19 +203,14 @@ export async function reapOrphanedProcessGroups(
       (record.ownerPid !== owner.pid || record.ownerStart !== owner.startedAt)
     )
       continue;
-    const service = await readGroupProcessStart(record.ownerPid);
-    if (service.kind === "running" && service.start === record.ownerStart)
-      continue;
-    const leader = await readGroupProcessStart(record.groupId);
-    // A gone leader with living members still owns the group id: the kernel
-    // does not reuse a PID that is a live process group. A running leader
-    // must be the recorded one.
-    if (leader.kind !== "running" || leader.start === record.leaderStart) {
-      signalGroup(record.groupId, "SIGKILL");
-      await signalSession(record.groupId, "KILL", configRoot);
-      reaped += 1;
+    try {
+      const outcome = await reapRecordedGroup(record, configRoot);
+      if (outcome === "owner-alive") continue;
+      if (outcome === "ended") reaped += 1;
+      await rm(path, { force: true });
+    } catch (cause) {
+      logEvent("process-groups.reap", cause);
     }
-    await rm(path, { force: true });
   }
   return reaped;
 }

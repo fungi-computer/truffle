@@ -200,6 +200,13 @@ export type ServiceLogEvent =
     }>
   | Readonly<{ event: "failure"; failure: FailureMetadata }>
   | Readonly<{
+      /** The service's worker died; written by the process that outlives it. */
+      event: "worker-died";
+      failure: FailureMetadata;
+      /** `file:line:column` of the failure, innermost first; never its text. */
+      frames: readonly string[];
+    }>
+  | Readonly<{
       event: "recovery-persistence-disabled";
       code: RecoveryPersistenceFailureCode;
     }>
@@ -274,6 +281,64 @@ export type ServiceLogLifecycle = Readonly<{
   ) => void;
   close: () => void;
 }>;
+
+const workerDiedFrameLimit = 12;
+
+/** Where a failure was thrown, by file name only: no message and no home path. */
+function failureFrames(cause: unknown): readonly string[] {
+  if (!(cause instanceof Error) || cause.stack === undefined) return [];
+  return [...cause.stack.matchAll(/([\w.-]{1,96}:\d{1,9}:\d{1,9})\)?$/gmu)]
+    .slice(0, workerDiedFrameLimit)
+    .flatMap((match) => match[1] ?? []);
+}
+
+/**
+ * The last record of a service whose worker died, also when it never started.
+ * That worker owned the log and can no longer write it, and the service has no
+ * stderr, so without this record a crash leaves no trace. Synchronous: it lands
+ * before the process ends. Returns the same reason as one line for a person.
+ */
+export function recordServiceWorkerDeath(
+  input: Readonly<{
+    directory: string;
+    pid: number;
+    version: string;
+    cause: unknown;
+    configRoot: PrivateLocalConfigRoot;
+  }>,
+): string {
+  const reportFailure = createLocalFailureLogger(input.configRoot);
+  reportFailure("service-worker.died", input.cause);
+  const failure = localFailureMetadata("service-worker.died", input.cause);
+  const frames = failureFrames(input.cause);
+  try {
+    const writer = openNativeServiceLogWriter(
+      input.directory,
+      "service.jsonl",
+      reportFailure,
+    );
+    try {
+      writer.writeLine(
+        encodeServiceLogRecord({
+          event: "worker-died",
+          failure,
+          frames,
+          source: "local-service",
+          timestamp: new Date().toISOString(),
+          pid: input.pid,
+          version: input.version,
+        }),
+      );
+    } finally {
+      writer.close();
+    }
+  } catch (cause) {
+    reportFailure("service-log.worker-died", cause);
+  }
+  const reason = failure.failureTag ?? failure.failureKind;
+  const at = frames[0] === undefined ? "" : ` at ${frames[0]}`;
+  return `${reason}${at}. Details are in ${join(input.directory, "service.jsonl")}`;
+}
 
 function omissionSummary(counts: Readonly<Record<string, number>>) {
   return {

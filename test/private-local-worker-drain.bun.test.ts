@@ -49,7 +49,7 @@ it("SIGTERM drains the service, removing its record and lease, while a sandbox i
     await child.exited;
     await rm(home, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 it("SIGTERM before the listener is ready still drains it, leaving no record or lease", async () => {
   const home = await mkdtemp(join(tmpdir(), "fungi-worker-early-stop-"));
@@ -81,4 +81,4 @@ it("SIGTERM before the listener is ready still drains it, leaving no record or l
     await child.exited;
     await rm(home, { recursive: true, force: true });
   }
-}, 40_000);
+});

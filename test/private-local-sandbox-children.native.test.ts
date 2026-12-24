@@ -236,5 +236,4 @@ it.runIf(process.platform === "linux").each([false, true])(
       await owners?.close();
     }
   },
-  20_000,
 );

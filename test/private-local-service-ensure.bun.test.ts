@@ -220,7 +220,7 @@ describe("every client start ensures a service of its own build", () => {
     expect(await readServiceRegistration(directory)).toEqual(
       running.registration,
     );
-  }, 30_000);
+  });
 
   it("the current installed client still replaces a service belonging to the previous installed entry", async () => {
     const previousVersion = await installed.install("previous installed entry");
@@ -250,7 +250,7 @@ describe("every client start ensures a service of its own build", () => {
       kind: "current",
       record: result.service,
     });
-  }, 30_000);
+  });
 
   it("a previously connected stale client also asks to restart rather than accepting the installed replacement", async () => {
     await installed.install("previous installed entry");
@@ -282,7 +282,7 @@ describe("every client start ensures a service of its own build", () => {
       kind: "current",
       record: replacement.service,
     });
-  }, 30_000);
+  });
   it("replaces a stale service (an older version in service.json) on start", async () => {
     const stale = await startOtherService(sourceService, {
       FUNGI_BUNDLED_BUILD_ID: olderBuild,
@@ -309,7 +309,7 @@ describe("every client start ensures a service of its own build", () => {
         ...registration.record,
         diagnostics: { state: "active" },
       });
-  }, 30_000);
+  });
 
   it("reuses a service of this build: the same PID answers every client", async () => {
     const first = await createPrivateLocalServiceManager({ directory }).start();
@@ -318,7 +318,7 @@ describe("every client start ensures a service of its own build", () => {
     }).start();
     expect(second).toEqual(first);
     expect(second.pid).not.toBe(process.pid);
-  }, 30_000);
+  });
 
   it("two clients starting at once against a stale service make exactly one replacement, and both reach it", async () => {
     const stale = await startOtherService(sourceService, {
@@ -347,7 +347,7 @@ describe("every client start ensures a service of its own build", () => {
     );
     expect(discovered.map(({ sessions }) => sessions)).toEqual([[], []]);
     expect(await clients[1]?.status()).toEqual(first);
-  }, 30_000);
+  });
 
   it("leaves another protocol running when its global idleness cannot be verified", async () => {
     const other = await startOtherService(otherProtocolService);
@@ -360,7 +360,7 @@ describe("every client start ensures a service of its own build", () => {
     expect((await readServiceRegistration(directory))?.kind).toBe(
       "other-protocol",
     );
-  }, 30_000);
+  });
 });
 
 describe("a running client", () => {
@@ -382,7 +382,7 @@ describe("a running client", () => {
       window.connect({ invocationRoot: home, sessionId: "main" }),
       restart,
     );
-  }, 30_000);
+  });
 
   it("asks to restart instead of accepting another installed build with the same protocol", async () => {
     const window = createPrivateLocalServiceManager({ directory });
@@ -397,7 +397,7 @@ describe("a running client", () => {
     expect(await readServiceRegistration(directory)).toEqual(
       replacement.registration,
     );
-  }, 30_000);
+  });
 });
 
 describe("a service.json no protocol wrote", () => {
@@ -413,7 +413,7 @@ describe("a service.json no protocol wrote", () => {
       directory,
     }).start();
     expect(started.version).toBe(clientVersion);
-  }, 30_000);
+  });
 
   it("names the live owner it cannot identify instead of a decode error", async () => {
     await Bun.write(join(directory, "service.json"), "{ not json");

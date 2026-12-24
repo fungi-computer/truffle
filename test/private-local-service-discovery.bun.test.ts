@@ -66,7 +66,7 @@ describe("private Local service discovery", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  }, 15_000);
+  });
 
   it("does not surrender a live owner when a heartbeat timestamp becomes stale", async () => {
     const root = await mkdtemp(join(tmpdir(), "fungi-service-owner-lease-"));

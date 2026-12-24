@@ -482,7 +482,6 @@ it.runIf(process.platform === "linux")(
       controls.close();
     }
   },
-  60_000,
 );
 
 // spore-v1-06: a layout of many long-named nested .git directories once pushed

@@ -102,4 +102,4 @@ it("Stop all pauses, never deletes, the stopped subtree's schedules and leaves o
   } finally {
     await owners.close();
   }
-}, 30_000);
+});

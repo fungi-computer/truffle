@@ -454,7 +454,7 @@ it("parallel OpenAI turns adopt a shared maintained Pi refresh and continue tool
     vi.unstubAllEnvs();
     await rm(root, { recursive: true });
   }
-}, 30_000);
+});
 
 it.each([
   { providerId: "anthropic", expire: false, lifetimeMs: 3_600_000 },
@@ -651,7 +651,6 @@ it.each([
       await rm(root, { recursive: true });
     }
   },
-  20_000,
 );
 
 it.each(["anthropic", "openai"])(

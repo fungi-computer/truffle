@@ -204,7 +204,6 @@ for (const failure of ["missing", "mismatched"] as const)
         }
       }
     },
-    30_000,
   );
 
 for (const failure of ["missing", "mismatched"] as const)
@@ -242,7 +241,6 @@ for (const failure of ["missing", "mismatched"] as const)
         await fixture.close();
       }
     },
-    30_000,
   );
 
 for (const failure of ["missing", "mismatched"] as const)
@@ -279,7 +277,6 @@ for (const failure of ["missing", "mismatched"] as const)
         await fixture.close();
       }
     },
-    30_000,
   );
 
 it.skipIf(process.platform !== "linux")(
@@ -370,7 +367,6 @@ it.skipIf(process.platform !== "linux")(
       }
     }
   },
-  30_000,
 );
 
 it.skipIf(process.platform !== "linux")(

@@ -442,4 +442,4 @@ it("a real Workspace Agent runs a narrow rule without writing a ledger approval"
   } finally {
     await lateHost.close();
   }
-}, 30_000);
+});

@@ -193,4 +193,4 @@ it("admits schedule controls only through the private Local owner capability", a
     await running;
     await rm(root, { recursive: true, force: true });
   }
-}, 20_000);
+});

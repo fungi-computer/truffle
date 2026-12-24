@@ -160,5 +160,4 @@ it.skipIf(process.platform !== "linux")(
       await rm(home, { recursive: true, force: true });
     }
   },
-  60_000,
 );

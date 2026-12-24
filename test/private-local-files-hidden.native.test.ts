@@ -169,5 +169,4 @@ it.runIf(process.platform === "linux")(
     expect(result.pointer).not.toHaveProperty("content");
     expect(result.list).not.toEqual(["dummy-credential"]);
   },
-  20_000,
 );

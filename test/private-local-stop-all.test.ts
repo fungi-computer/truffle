@@ -170,7 +170,6 @@ it.each(["settles", "times out"])(
       await owners.close();
     }
   },
-  10_000,
 );
 
 it("visits each Agent once in a persisted created_by cycle and leaves unrelated work alone", async () => {

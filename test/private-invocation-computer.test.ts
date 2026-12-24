@@ -1001,7 +1001,7 @@ describe("private invocation Computer", () => {
     expect(result.message).toContain("timeoutMs");
     expect(processGroupAbsent(groupId)).toBe(true);
     expect(await exists(marker)).toBe(false);
-  }, 10_000);
+  });
 
   it("observes the acquired group when a deadline interrupts PID publication", async () => {
     const { result, groupId, marker, parent } = await timeoutFixture(true);
@@ -1009,7 +1009,7 @@ describe("private invocation Computer", () => {
     expect(await readFile(parent, "utf8")).toBe("");
     expect(processGroupAbsent(groupId)).toBe(true);
     expect(await exists(marker)).toBe(false);
-  }, 10_000);
+  });
 
   it("cleans a child when the command fails after process acquisition", async () => {
     const root = await temporaryDirectory("computer-early-failure");
@@ -1024,7 +1024,7 @@ describe("private invocation Computer", () => {
     ).rejects.toBeDefined();
     expect(await groupAbsent(parent)).toBe(true);
     expect(await exists(marker)).toBe(false);
-  }, 10_000);
+  });
 
   it("forwards Mycelium abort to a held command and its ordinary child", async () => {
     const root = await temporaryDirectory("computer-ordinary-child");
@@ -1038,7 +1038,7 @@ describe("private invocation Computer", () => {
       parent,
     );
     expect(await exists(marker)).toBe(false);
-  }, 10_000);
+  });
 
   it("escalates an all-TERM-resistant owned process group through Mycelium", async () => {
     const root = await temporaryDirectory("computer-term-resistant");
@@ -1054,7 +1054,7 @@ describe("private invocation Computer", () => {
     expect(elapsed).toBeGreaterThanOrEqual(900);
     expect(elapsed).toBeLessThan(4_000);
     expect(await exists(marker)).toBe(false);
-  }, 10_000);
+  });
 
   it("escalates after the leader exits while its same-group child ignores TERM", async () => {
     const root = await temporaryDirectory("computer-leader-exits");
@@ -1070,7 +1070,7 @@ describe("private invocation Computer", () => {
       ready,
     );
     expect(await exists(marker)).toBe(false);
-  }, 10_000);
+  });
 
   describe("direct form (executable/args/stdin)", () => {
     it("does not acquire a process for an already-aborted invocation", async () => {
@@ -1208,6 +1208,6 @@ describe("private invocation Computer", () => {
       await waitFor(parent);
       expect(await groupAbsent(parent)).toBe(true);
       expect(await exists(marker)).toBe(false);
-    }, 15_000);
+    });
   });
 });

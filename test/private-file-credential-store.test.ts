@@ -393,7 +393,7 @@ describe("private Pi credential store", () => {
     await expect(
       createPrivateCredentialStore(path).read(providerId),
     ).resolves.toMatchObject({ access: "synthetic-second-access" });
-  }, 60_000);
+  });
 
   it("serializes competing Pi refreshes across independent stores", async () => {
     const path = await credentialPath();

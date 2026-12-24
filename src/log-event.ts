@@ -8,6 +8,11 @@ import { SubscriptionRefreshFailure } from "./subscription-failure.js";
 
 const tagSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/);
 const failureCodeSchema = z.object({ code: tagSchema });
+/** What node:child_process reports for a tool that ran and refused. */
+const toolExitSchema = z.object({
+  cmd: z.string(),
+  code: z.number().int().min(1).max(255),
+});
 const genericFailureNames: ReadonlySet<string> = new Set(["Error", ""]);
 
 /** A content-free label for a caught failure, or undefined when it has none. */
@@ -16,6 +21,8 @@ function failureTag(cause: unknown): string | undefined {
   if (!(cause instanceof Error)) return undefined;
   const code = failureCodeSchema.safeParse(cause);
   if (code.success) return code.data.code;
+  const tool = toolExitSchema.safeParse(cause);
+  if (tool.success) return `exit-${String(tool.data.code)}`;
   if (genericFailureNames.has(cause.name)) return undefined;
   const name = tagSchema.safeParse(cause.name);
   return name.success ? name.data : undefined;

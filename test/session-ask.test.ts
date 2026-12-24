@@ -117,4 +117,4 @@ it("answers a real Local workerd Ask through the public Session while execute wa
     database.close();
     await rm(root, { recursive: true, force: true });
   }
-}, 40_000);
+});

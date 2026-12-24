@@ -201,7 +201,6 @@ it.skipIf(process.platform !== "linux")(
       await rm(home, { recursive: true, force: true });
     }
   },
-  60_000,
 );
 
 const acpFixture = join(import.meta.dir, "fixtures", "acp-stdio-process.ts");
@@ -335,7 +334,6 @@ for (const departure of ["SIGTERM", "SIGHUP", "stdin-eof"] as const)
           }
       }
     },
-    60_000,
   );
 
 it.skipIf(process.platform !== "linux")(
@@ -398,5 +396,4 @@ it.skipIf(process.platform !== "linux")(
       await rm(home, { recursive: true, force: true });
     }
   },
-  60_000,
 );

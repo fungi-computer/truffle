@@ -170,23 +170,14 @@ async function assertIncompatibleStoreRefusal(
 
 const logEvent = createLocalFailureLogger(capturePrivateLocalConfigRoot());
 
-it(
-  "an unreadable Local identity is a typed in-place refusal over HTTP and the Session clients",
-  () => assertIncompatibleStoreRefusal("local"),
-  20_000,
-);
+it("an unreadable Local identity is a typed in-place refusal over HTTP and the Session clients", () =>
+  assertIncompatibleStoreRefusal("local"));
 
-it(
-  "an unreadable Woodstock marker is a typed in-place refusal over HTTP and the Session clients",
-  () => assertIncompatibleStoreRefusal("woodstock"),
-  20_000,
-);
+it("an unreadable Woodstock marker is a typed in-place refusal over HTTP and the Session clients", () =>
+  assertIncompatibleStoreRefusal("woodstock"));
 
-it(
-  "a newer Woodstock marker is a typed update-Fungi refusal over HTTP and the Session clients",
-  () => assertIncompatibleStoreRefusal("newer"),
-  20_000,
-);
+it("a newer Woodstock marker is a typed update-Fungi refusal over HTTP and the Session clients", () =>
+  assertIncompatibleStoreRefusal("newer"));
 
 it("a running service uses a new subscription login on the next turn without restart", async () => {
   const root = await syntheticProject("fungi-service-login-");
@@ -496,7 +487,6 @@ it.each(["held", "eio", "invalid-json", "non-array"])(
       await rm(home, { recursive: true, force: true });
     }
   },
-  15_000,
 );
 
 it.each([
@@ -1319,4 +1309,4 @@ it("keeps the native quiet observation and pending command connected until owner
     await client.close();
     await server.close();
   }
-}, 20_000);
+});

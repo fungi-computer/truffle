@@ -85,7 +85,7 @@ describe("fungi stop signals only the verified lease owner", () => {
     } finally {
       await release();
     }
-  }, 20_000);
+  });
 
   it("never signals a stranger that reused a stale record's PID while a starting service holds the lease", async () => {
     await writeFile(
@@ -242,7 +242,7 @@ describe("fungi stop signals only the verified lease owner", () => {
       owner.kill("SIGKILL");
       await owner.exited;
     }
-  }, 30_000);
+  });
 
   for (const mode of ["identity", "stop"] as const) {
     it(`corroborates a macOS service and recognizes its exit (${mode})`, async () => {
@@ -261,6 +261,6 @@ describe("fungi stop signals only the verified lease owner", () => {
         stderr: await new Response(client.stderr).text(),
       };
       expect(result).toEqual({ exitCode: 0, stdout: "", stderr: "" });
-    }, 30_000);
+    });
   }
 });

@@ -150,4 +150,4 @@ it("reload preserves PID and Session, captures PATH per turn, adds MCP, and keep
     if (child.exitCode !== 0) console.error({ stdout, stderr });
     await rm(root, { recursive: true, force: true });
   }
-}, 30_000);
+});

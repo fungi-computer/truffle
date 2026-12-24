@@ -195,86 +195,75 @@ async function nextForm(
   throw new Error("Session closed without its canonical approval");
 }
 
-it(
-  "ACP prompt watches retain their private route, but closing the ACP connection removes it",
-  async () =>
-    withFormService(async ({ root, manager, eventUrls }) => {
-      const agent = createPrivateLocalAcpAgent({
-        manager,
-        invocationRoot: root,
+it("ACP prompt watches retain their private route, but closing the ACP connection removes it", async () =>
+  withFormService(async ({ root, manager, eventUrls }) => {
+    const agent = createPrivateLocalAcpAgent({
+      manager,
+      invocationRoot: root,
+    });
+    let snapshotUrl: URL | undefined;
+    await acp.client().connectWith(agent, async (ctx) => {
+      await ctx.request(acp.methods.agent.initialize, {
+        protocolVersion: acp.PROTOCOL_VERSION,
       });
-      let snapshotUrl: URL | undefined;
-      await acp.client().connectWith(agent, async (ctx) => {
-        await ctx.request(acp.methods.agent.initialize, {
-          protocolVersion: acp.PROTOCOL_VERSION,
-        });
-        const { sessionId } = await ctx.request(acp.methods.agent.session.new, {
-          cwd: root,
-          mcpServers: [],
-        });
-        for (let turn = 0; turn < 2; turn += 1) {
-          const result = await ctx.request(acp.methods.agent.session.prompt, {
-            sessionId,
-            prompt: [{ type: "text", text: "Reply without using tools." }],
-          });
-          expect(result.stopReason).toBe("end_turn");
-          const events = eventUrls.at(-1);
-          if (events === undefined)
-            throw new Error("ACP did not open a real Session watch");
-          snapshotUrl = new URL(events);
-          snapshotUrl.pathname = snapshotUrl.pathname.slice(
-            0,
-            -"/events".length,
-          );
-          snapshotUrl.search = "";
-          const retained = await fetch(snapshotUrl);
-          expect(retained.status).toBe(200);
-          await retained.body?.cancel();
-        }
+      const { sessionId } = await ctx.request(acp.methods.agent.session.new, {
+        cwd: root,
+        mcpServers: [],
       });
-      if (snapshotUrl === undefined)
-        throw new Error("ACP did not acquire a private route");
-      const deadline = AbortSignal.timeout(5_000);
-      for (;;) {
-        const detached = await fetch(snapshotUrl, { signal: deadline });
-        const status = detached.status;
-        await detached.body?.cancel();
-        if (status === 404) break;
-        expect(status).toBe(200);
-        await scheduler.wait(10, { signal: deadline });
+      for (let turn = 0; turn < 2; turn += 1) {
+        const result = await ctx.request(acp.methods.agent.session.prompt, {
+          sessionId,
+          prompt: [{ type: "text", text: "Reply without using tools." }],
+        });
+        expect(result.stopReason).toBe("end_turn");
+        const events = eventUrls.at(-1);
+        if (events === undefined)
+          throw new Error("ACP did not open a real Session watch");
+        snapshotUrl = new URL(events);
+        snapshotUrl.pathname = snapshotUrl.pathname.slice(0, -"/events".length);
+        snapshotUrl.search = "";
+        const retained = await fetch(snapshotUrl);
+        expect(retained.status).toBe(200);
+        await retained.body?.cancel();
       }
-    }),
-  20_000,
-);
+    });
+    if (snapshotUrl === undefined)
+      throw new Error("ACP did not acquire a private route");
+    const deadline = AbortSignal.timeout(5_000);
+    for (;;) {
+      const detached = await fetch(snapshotUrl, { signal: deadline });
+      const status = detached.status;
+      await detached.body?.cancel();
+      if (status === 404) break;
+      expect(status).toBe(200);
+      await scheduler.wait(10, { signal: deadline });
+    }
+  }));
 
-it(
-  "releases an unwatched selection and the superseded rebind route",
-  async () =>
-    withFormService(async ({ root, manager }) => {
-      const connection = await manager.connect({ invocationRoot: root });
-      const address = connection.session.address;
+it("releases an unwatched selection and the superseded rebind route", async () =>
+  withFormService(async ({ root, manager }) => {
+    const connection = await manager.connect({ invocationRoot: root });
+    const address = connection.session.address;
+    try {
+      expect(await connection.rebind()).toMatchObject({ kind: "rebound" });
+      expect((await fetch(address)).status).toBe(404);
+      expect((await connection.session.read()).sessionId).toBe(
+        connection.sessionId,
+      );
+      await connection.close();
+      const unwatched = await manager.connect({ invocationRoot: root });
+      const unwatchedAddress = unwatched.session.address;
       try {
-        expect(await connection.rebind()).toMatchObject({ kind: "rebound" });
-        expect((await fetch(address)).status).toBe(404);
-        expect((await connection.session.read()).sessionId).toBe(
-          connection.sessionId,
-        );
-        await connection.close();
-        const unwatched = await manager.connect({ invocationRoot: root });
-        const unwatchedAddress = unwatched.session.address;
-        try {
-          expect((await fetch(unwatchedAddress)).status).toBe(200);
-          await unwatched.close();
-          expect((await fetch(unwatchedAddress)).status).toBe(404);
-        } finally {
-          await unwatched.close();
-        }
+        expect((await fetch(unwatchedAddress)).status).toBe(200);
+        await unwatched.close();
+        expect((await fetch(unwatchedAddress)).status).toBe(404);
       } finally {
-        await connection.close();
+        await unwatched.close();
       }
-    }),
-  20_000,
-);
+    } finally {
+      await connection.close();
+    }
+  }));
 
 it.each(["approve", "deny"] as const)(
   "the service delivers the real record and revision-pinned %s through the existing Session channel",
@@ -376,52 +365,45 @@ it.each(["approve", "deny"] as const)(
         await connection.close();
       }
     }),
-  20_000,
 );
 
-it(
-  "UI close does not decide the durable record; a rebound live UI may answer it once",
-  async () =>
-    withFormService(async ({ root, manager, submit, ledger }) => {
-      const connection = await manager.connect({ invocationRoot: root });
-      const watch = await connection.session.watch();
+it("UI close does not decide the durable record; a rebound live UI may answer it once", async () =>
+  withFormService(async ({ root, manager, submit, ledger }) => {
+    const connection = await manager.connect({ invocationRoot: root });
+    const watch = await connection.session.watch();
+    try {
+      const observed = nextForm(connection.session, watch);
+      const recordId = await submit(connection.sessionId);
+      const form = await observed;
+      await watch.close();
+      expect(ledger.get(recordId)?.state).toBe("pending");
+      const input = {
+        id: form.id,
+        decision: "approve",
+        expectedRevision: form.approval.record.revision,
+      };
+      await assert.rejects(
+        connection.session
+          .extension(mcpFormApprovalContract.id)
+          .call("answer", input),
+      );
+      expect(await connection.rebind()).toMatchObject({ kind: "rebound" });
+      const reboundWatch = await connection.session.watch();
       try {
-        const observed = nextForm(connection.session, watch);
-        const recordId = await submit(connection.sessionId);
-        const form = await observed;
-        await watch.close();
-        expect(ledger.get(recordId)?.state).toBe("pending");
-        const input = {
-          id: form.id,
-          decision: "approve",
-          expectedRevision: form.approval.record.revision,
-        };
-        await assert.rejects(
-          connection.session
+        expect(
+          await connection.session
             .extension(mcpFormApprovalContract.id)
             .call("answer", input),
-        );
-        expect(await connection.rebind()).toMatchObject({ kind: "rebound" });
-        const reboundWatch = await connection.session.watch();
-        try {
-          expect(
-            await connection.session
-              .extension(mcpFormApprovalContract.id)
-              .call("answer", input),
-          ).toMatchObject({
-            kind: "answered",
-            view: { record: { state: "applied" } },
-          });
-        } finally {
-          await reboundWatch.close();
-        }
-        expect(await readFile(join(root, "effects.txt"), "utf8")).toBe(
-          "saved\n",
-        );
+        ).toMatchObject({
+          kind: "answered",
+          view: { record: { state: "applied" } },
+        });
       } finally {
-        await watch.close();
-        await connection.close();
+        await reboundWatch.close();
       }
-    }),
-  20_000,
-);
+      expect(await readFile(join(root, "effects.txt"), "utf8")).toBe("saved\n");
+    } finally {
+      await watch.close();
+      await connection.close();
+    }
+  }));

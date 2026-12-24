@@ -204,5 +204,4 @@ it.each(["host", "worker", "service"] as const)(
       await rm(root, { recursive: true, force: true });
     }
   },
-  15_000,
 );

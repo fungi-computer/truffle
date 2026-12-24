@@ -81,4 +81,4 @@ it("refuses a prompt holding a key this machine stores, and stores nothing of it
     await host?.close();
     await rm(area, { recursive: true, force: true });
   }
-}, 30_000);
+});

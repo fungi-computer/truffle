@@ -101,7 +101,7 @@ it("a turn interrupted by SIGKILL mid-model-call finishes when the service next 
     }
     await rm(home, { recursive: true, force: true });
   }
-}, 60_000);
+});
 
 const childCount = 3;
 
@@ -243,4 +243,4 @@ it("every child interrupted by SIGKILL resumes when the service next starts, wit
     }
     await rm(home, { recursive: true, force: true });
   }
-}, 60_000);
+});

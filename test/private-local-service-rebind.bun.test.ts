@@ -71,7 +71,7 @@ describe("a Local service connection across a service restart", () => {
         await connection.close();
       }
     });
-  }, 40_000);
+  });
 
   it("times out a hung selection after a healthy probe and permits the next attempt", async () => {
     await withProject(async (project, manager, directory) => {
@@ -132,7 +132,7 @@ describe("a Local service connection across a service restart", () => {
         await proxy.stop(true);
       }
     });
-  }, 40_000);
+  });
 
   it("keeps the same Session handle working on the restarted service", async () => {
     await withProject(async (project, manager) => {
@@ -158,7 +158,7 @@ describe("a Local service connection across a service restart", () => {
       }
       await connection.close();
     });
-  }, 40_000);
+  });
 
   it("keeps an intentional stop until the connection requests a restart", async () => {
     await withProject(async (project, manager) => {
@@ -186,7 +186,7 @@ describe("a Local service connection across a service restart", () => {
       await session.read();
       await connection.close();
     });
-  }, 40_000);
+  });
   it("recovers two connections after a real SIGKILL with one replacement owner", async () => {
     await withProject(async (project, manager, directory) => {
       const first = await manager.connect({ invocationRoot: project });
@@ -229,7 +229,7 @@ describe("a Local service connection across a service restart", () => {
         await second.close();
       }
     });
-  }, 40_000);
+  });
   it("preserves the real spawn failure as the typed restart error cause", async () => {
     await withProject(async (project, manager, _directory, options) => {
       const connection = await manager.connect({ invocationRoot: project });
@@ -253,7 +253,7 @@ describe("a Local service connection across a service restart", () => {
         await connection.close();
       }
     });
-  }, 40_000);
+  });
   it("read-only history discovery never restarts a stopped service", async () => {
     await withProject(async (project, manager) => {
       const connection = await manager.connect({ invocationRoot: project });
@@ -281,5 +281,5 @@ describe("a Local service connection across a service restart", () => {
         await connection.close();
       }
     });
-  }, 40_000);
+  });
 });

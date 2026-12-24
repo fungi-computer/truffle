@@ -102,7 +102,7 @@ it("keeps upstream failure prose out of a Local compaction notice", async () => 
     database.close();
     await rm(directory, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 it("keeps the Local door's reason on the first terminal before cleanup, settlement and reopen", async () => {
   const directory = await mkdtemp(join(tmpdir(), "local-owned-failure-"));

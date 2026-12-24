@@ -26,6 +26,7 @@ import {
   writeProcessGroupRecord,
 } from "./private-local-process-groups.js";
 import {
+  prepareSessionSignals,
   sessionAlive,
   signalSession,
   signalSessionNow,
@@ -418,7 +419,7 @@ class ManagedProcess {
       this.#signal = signal;
       // The command is finished; members it left in its group are not owned
       // by anyone else, so end them and release the log pipes.
-      void this.#terminateGroup().then(() => {
+      void this.#terminateGroup().finally(() => {
         this.#child.stdout?.destroy();
         this.#child.stderr?.destroy();
       });
@@ -514,10 +515,26 @@ class ManagedProcess {
    * command is its own session leader, and a process that calls setpgid
    * (timeout(1)) leaves the group but not the session: the group signal
    * reaches the leader's group and the session signal reaches the rest.
+   *
+   * Never rejects. Nobody awaits the cleanup of a command that ended by itself,
+   * so a failure here would otherwise end the whole service. It is logged, and
+   * the command's own process is killed directly as the last resort.
    */
-  async #terminateGroup() {
+  async #terminateGroup(): Promise<boolean> {
     const groupId = this.#groupId;
     if (groupId === undefined) return false;
+    try {
+      return await this.#endCommand(groupId);
+    } catch (cause) {
+      createLocalFailureLogger(this.configRoot)(
+        "computer-process.terminate",
+        cause,
+      );
+      return !this.#leaderExited && this.#child.kill("SIGKILL");
+    }
+  }
+
+  async #endCommand(groupId: number): Promise<boolean> {
     const grouped = signalGroup(groupId, "SIGTERM");
     const sessioned = await signalSession(groupId, "TERM", this.configRoot);
     if (!grouped && !sessioned) return false;
@@ -562,10 +579,15 @@ class ManagedProcess {
 
   /** Synchronous last resort while the host process itself exits. */
   killNow() {
-    if (this.running && this.#groupId !== undefined) {
+    if (!this.running || this.#groupId === undefined) return;
+    const logEvent = createLocalFailureLogger(this.configRoot);
+    try {
       signalGroup(this.#groupId, "SIGKILL");
-      signalSessionNow(this.#groupId, "KILL", this.configRoot);
+    } catch (cause) {
+      // One command that cannot be signalled must not spare the others.
+      logEvent("computer-process.kill-now", cause);
     }
+    signalSessionNow(this.#groupId, "KILL", this.configRoot);
   }
 
   snapshot(): PrivateLocalProcess {
@@ -682,6 +704,7 @@ export function createPrivateLocalComputerProcesses(
           }
         }
         await mkdir(logDirectory, { recursive: true, mode: 0o700 });
+        await prepareSessionSignals(configRoot);
         if (!exitHook) {
           // A host that exits without close still takes its process groups.
           process.on("exit", killAllNow);

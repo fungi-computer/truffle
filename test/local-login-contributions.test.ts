@@ -442,5 +442,5 @@ export default () => [];`;
     expect(
       await createPrivateCredentialStore(credentialPath).read("fixture"),
     ).toMatchObject({ type: "api_key", key: "fixture-key" });
-  }, 20_000);
+  });
 });

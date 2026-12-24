@@ -99,7 +99,6 @@ it.each(["at construction", "by injection"])(
       await rm(area, { recursive: true, force: true });
     }
   },
-  30_000,
 );
 
 it("retains HOME A through real host reload and a later Session while PATH changes", async () => {
@@ -203,4 +202,4 @@ process.stdout.write(home);`,
     else process.env.HOME = previousHome;
     await rm(area, { recursive: true, force: true });
   }
-}, 30_000);
+});

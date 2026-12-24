@@ -551,4 +551,4 @@ it("matrix: Local side cancelled mid-call tells the Hub it cancelled, never repl
   } finally {
     await runtime.close();
   }
-}, 5000);
+});

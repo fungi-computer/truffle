@@ -77,7 +77,7 @@ it("Stop ends a command that moved itself into another process group, and what i
       interval: 100,
     })
     .toEqual([false, false]);
-}, 15_000);
+});
 
 it("Stop ends a server a command started through timeout", async () => {
   const root = await realpath(
@@ -113,4 +113,4 @@ it("Stop ends a server a command started through timeout", async () => {
       interval: 100,
     })
     .toBe(false);
-}, 15_000);
+});

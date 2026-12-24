@@ -1308,7 +1308,7 @@ describe("private local RuntimeHost", () => {
         await waitForChildExit(child);
       }
     }
-  }, 30_000);
+  });
 
   it("reopens a fresh returned database path without a test runtime runNext helper", async () => {
     const root = await temporaryDirectory("history");

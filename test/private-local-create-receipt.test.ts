@@ -243,4 +243,4 @@ it("resolves concurrent creates while each commit removes the SQLite journal", a
     for (const { agentId } of stores) agentIds.add(agentId);
   }
   expect(agentIds.size).toBe(40 * 16);
-}, 60_000);
+});

@@ -94,7 +94,6 @@ test.skipIf(process.platform !== "linux")(
       await rm(owner.area, { recursive: true, force: true });
     }
   },
-  20_000,
 );
 
 test.skipIf(process.platform !== "linux")(
@@ -122,7 +121,6 @@ test.skipIf(process.platform !== "linux")(
       await rm(owner.area, { recursive: true, force: true });
     }
   },
-  20_000,
 );
 
 test.skipIf(process.platform !== "linux")(
@@ -184,7 +182,6 @@ await new Promise(() => undefined);`,
       await rm(area, { recursive: true, force: true });
     }
   },
-  20_000,
 );
 
 test.skipIf(process.platform !== "linux")(
@@ -219,5 +216,4 @@ test.skipIf(process.platform !== "linux")(
       await rm(area, { recursive: true, force: true });
     }
   },
-  20_000,
 );

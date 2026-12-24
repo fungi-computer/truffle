@@ -399,7 +399,6 @@ test.skipIf(process.platform !== "linux")(
       await rm(root, { recursive: true, force: true });
     }
   },
-  20_000,
 );
 
 test.skipIf(process.platform !== "linux")(

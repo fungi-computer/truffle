@@ -8,8 +8,10 @@ import {
   type PrivateLocalConfigRoot,
 } from "./private-local-config-root.js";
 import { execFile } from "node:child_process";
+import process from "node:process";
 import { promisify } from "node:util";
 import { createLocalFailureLogger } from "./log-event.js";
+import { openMacSessions, type MacSessions } from "./mac-session-processes.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -17,12 +19,12 @@ const execFileAsync = promisify(execFile);
  * A command the Computer starts is its own session leader, and its session id
  * is its pid. A process may leave the leader's process group (timeout(1) calls
  * setpgid) but not its session, so the session is what still holds every
- * process the command started. Signal it with the platform's pkill, never by
- * reading process tables here: procps pkill and BSD pkill both take `-s`.
+ * process the command started. Linux signals it with procps `pkill -s`; macOS
+ * has no such option, so its kernel is asked directly.
  *
- * pkill and pgrep exit 0 when they matched a process, 1 when none matched. A
- * host without them still has the group signal, so a missing tool is logged and
- * reads as "nothing matched", never a failed Stop.
+ * This is cleanup after a command, on top of the group signal. A host where it
+ * cannot work has that failure logged and reads as "nothing matched": it never
+ * fails a Stop and never ends the service.
  */
 const sessionPid = z.int32().gt(1);
 
@@ -30,13 +32,28 @@ function hasCode(cause: unknown, code: number | string): boolean {
   return cause instanceof Error && "code" in cause && cause.code === code;
 }
 
-function missingTool(
-  tool: "pkill" | "pgrep",
+function unavailable(
+  cause: unknown,
   configRoot: PrivateLocalConfigRoot,
 ): false {
-  const logEvent = createLocalFailureLogger(configRoot);
-  logEvent("process-sessions.tool", new Error(`${tool} is not installed`));
+  createLocalFailureLogger(configRoot)("process-sessions.tool", cause);
   return false;
+}
+
+let macSessions: MacSessions | undefined;
+
+/** Ready what a later synchronous signal needs; call before starting a command. */
+export async function prepareSessionSignals(
+  configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
+): Promise<void> {
+  if (process.platform !== "darwin" || macSessions !== undefined) return;
+  const logEvent = createLocalFailureLogger(configRoot);
+  try {
+    macSessions = await openMacSessions();
+  } catch (cause) {
+    logEvent("process-sessions.open", cause);
+    macSessions = { signal: () => false, alive: () => false };
+  }
 }
 
 /** Signal every process of one session; false when none could be matched. */
@@ -46,12 +63,14 @@ export async function signalSession(
   configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<boolean> {
   try {
+    await prepareSessionSignals(configRoot);
+    if (macSessions !== undefined)
+      return macSessions.signal(sessionId, `SIG${signal}`);
     await signalSessionProcesses(sessionId, signal);
     return true;
   } catch (cause) {
-    if (hasCode(cause, 1)) return false;
-    if (hasCode(cause, "ENOENT")) return missingTool("pkill", configRoot);
-    throw cause;
+    // pkill and pgrep exit 1 when no process matched.
+    return hasCode(cause, 1) ? false : unavailable(cause, configRoot);
   }
 }
 
@@ -61,13 +80,17 @@ export function signalSessionNow(
   signal: "TERM" | "KILL",
   configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): boolean {
-  const result = signalSessionProcessesNow(sessionId, signal);
-  if (result.error !== undefined) {
-    if (hasCode(result.error, "ENOENT"))
-      return missingTool("pkill", configRoot);
-    throw result.error;
+  try {
+    if (macSessions !== undefined)
+      return macSessions.signal(sessionId, `SIG${signal}`);
+    const result = signalSessionProcessesNow(sessionId, signal);
+    if (result.error !== undefined) throw result.error;
+    if (result.status === 0) return true;
+    if (result.status === 1) return false;
+    throw new Error(`pkill exited with ${String(result.status)}`);
+  } catch (cause) {
+    return unavailable(cause, configRoot);
   }
-  return result.status === 0;
 }
 
 /** Whether any process of the session still exists. */
@@ -76,13 +99,13 @@ export async function sessionAlive(
   configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<boolean> {
   try {
+    await prepareSessionSignals(configRoot);
+    if (macSessions !== undefined) return macSessions.alive(sessionId);
     await execFileAsync("pgrep", ["-s", String(sessionPid.parse(sessionId))], {
       timeout: 5_000,
     });
     return true;
   } catch (cause) {
-    if (hasCode(cause, 1)) return false;
-    if (hasCode(cause, "ENOENT")) return missingTool("pgrep", configRoot);
-    throw cause;
+    return hasCode(cause, 1) ? false : unavailable(cause, configRoot);
   }
 }

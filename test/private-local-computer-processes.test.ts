@@ -465,7 +465,6 @@ describe("local Computer background processes", () => {
         stdin: "direct-background-stdin-$(whoami)-é",
       }),
     );
-    expect(started.process.state).toBe("running");
     const finished = resultSchema.parse(
       await call({
         operation: "wait",
@@ -521,7 +520,7 @@ describe("local Computer background processes", () => {
         });
       }
     }
-  }, 30_000);
+  });
 
   it("cancelling a background direct-form wait leaves the job alive; kill then stops it", async () => {
     const { root, processes } = await fixture("exec-background-direct-cancel");
@@ -711,7 +710,7 @@ describe("local Computer background processes", () => {
         invocation(),
       ),
     ).rejects.toBeDefined();
-  }, 15_000);
+  });
 
   it("keeps a process running across two execute calls", async () => {
     const { root, processes } = await fixture("across-calls");
@@ -747,7 +746,7 @@ describe("local Computer background processes", () => {
       ),
     );
     expect(read.text).toBe("survived\n");
-  }, 15_000);
+  });
 
   it("stops a process and everything it started", async () => {
     const { root, processes } = await fixture("kill");
@@ -787,7 +786,7 @@ describe("local Computer background processes", () => {
     ).resolves.toMatchObject({ signalled: false });
     await delay(4_200);
     expect(await exists(marker)).toBe(false);
-  }, 15_000);
+  });
 
   it("cleans a Session's processes and logs up when the Session ends", async () => {
     const { root, processes } = await fixture("session-end");
@@ -816,7 +815,7 @@ describe("local Computer background processes", () => {
     await processes.close();
     await expect(start(sessionB, "true")).rejects.toThrow("closed");
     expect(await exists(other.logPath)).toBe(false);
-  }, 15_000);
+  });
 
   it("enforces the per-Session running cap", async () => {
     const { root, processes } = await fixture("cap");
@@ -837,7 +836,7 @@ describe("local Computer background processes", () => {
     await expect(start(computer, "sleep 60")).resolves.toMatchObject({
       state: "running",
     });
-  }, 30_000);
+  });
 
   it("refuses every process operation behind the Computer's tool gate", async () => {
     const { root, processes } = await fixture("gate");

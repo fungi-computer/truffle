@@ -22,4 +22,4 @@ test("a local process sandbox runs real forage.search", async () => {
     stdout: "forage.search passed\n",
     stderr: "",
   });
-}, 30_000);
+});

@@ -150,7 +150,7 @@ test("an endless service-loop stall preserves typed evidence and exits without a
       }
     }
   }, heldDeadline);
-}, 30_000);
+});
 
 test("sustained runaway RSS preserves evidence and exits with the distinct restart code", async () => {
   const area = await mkdtemp(join(tmpdir(), "fungi-watchdog-rss-"));
@@ -211,7 +211,7 @@ test("sustained runaway RSS preserves evidence and exits with the distinct resta
     }
     await rm(area, { recursive: true, force: true });
   }
-}, 20_000);
+});
 
 test("a live service outlasts the stall bound and SIGTERM drains normally without a false incident", async () => {
   await withService(async ({ child, record }, directory) => {
@@ -228,7 +228,7 @@ test("a live service outlasts the stall bound and SIGTERM drains normally withou
       false,
     );
   });
-}, 20_000);
+});
 
 test("failed evidence writes stay typed and cannot strand a stalled service", async () => {
   await withService(async (service, directory) => {
@@ -249,7 +249,7 @@ test("failed evidence writes stay typed and cannot strand a stalled service", as
       );
     expect(evidence.capture.state).toBe("failed");
   }, heldDeadline);
-}, 20_000);
+});
 
 // An exit can land in the middle of any evidence write. Each file must then be
 // the last complete record or absent, never part of one.
@@ -287,7 +287,6 @@ test.each([
       { ...heldDeadline, FIXTURE_CUT_TEXT: text },
     );
   },
-  20_000,
 );
 
 test("the built service worker preserves host autoload protection and the service PID", async () => {
@@ -348,7 +347,7 @@ test("the built service worker preserves host autoload protection and the servic
     }
     await rm(area, { recursive: true, force: true });
   }
-}, 20_000);
+});
 
 test.skipIf(process.platform !== "linux")(
   "a six-second fsync cannot hold exit past the independent evidence deadline",
@@ -407,5 +406,4 @@ test.skipIf(process.platform !== "linux")(
       await rm(area, { recursive: true, force: true });
     }
   },
-  20_000,
 );
