@@ -564,10 +564,10 @@ describe("local Computer background processes", () => {
         { operation: "start", command: "printf a", executable: "python3" },
         invocation(),
       ),
-    ).rejects.toMatchObject({ name: "ZodError" });
+    ).rejects.toMatchObject({ name: "InvalidOperationInput" });
     await expect(
       computer.call("exec", { operation: "start" }, invocation()),
-    ).rejects.toMatchObject({ name: "ZodError" });
+    ).rejects.toMatchObject({ name: "InvalidOperationInput" });
     expect(processes.scope("session-a").list()).toEqual([]);
   });
 

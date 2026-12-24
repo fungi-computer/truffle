@@ -30,7 +30,7 @@ export { sandboxStatusSchema } from "./private-local-sandbox.js";
  * The client-service wire contract. Bump it with any change an older client
  * cannot read; a running client then asks its window to restart.
  */
-export const privateLocalServiceProtocol = 6;
+export const privateLocalServiceProtocol = 7;
 
 /** This build's identity: the packed CLI's content hash, or `source` for a source run. */
 export function privateLocalServiceVersion(): string {
@@ -169,17 +169,28 @@ export const sessionDiscoverySchema = z.strictObject({
     }),
   ),
 });
-export const modelChoicesSchema = z.array(
-  z.strictObject({
-    providerId: z.string().min(1),
-    providerName: z.string().min(1),
-    id: z.string().min(1),
-    name: z.string().min(1),
-    reasoning: z.array(z.enum(modelReasoningLevels)),
-    cost: z.strictObject({ input: z.number(), output: z.number() }).optional(),
-    upstream: z.string().min(3).max(512).optional(),
-  }),
-);
+export const modelCatalogSchema = z.strictObject({
+  models: z.array(
+    z.strictObject({
+      providerId: z.string().min(1),
+      providerName: z.string().min(1),
+      id: z.string().min(1),
+      name: z.string().min(1),
+      reasoning: z.array(z.enum(modelReasoningLevels)),
+      cost: z
+        .strictObject({ input: z.number(), output: z.number() })
+        .optional(),
+      upstream: z.string().min(3).max(512).optional(),
+    }),
+  ),
+  failures: z.array(
+    z.strictObject({
+      providerId: z.string().min(1),
+      providerName: z.string().min(1),
+      message: z.string(),
+    }),
+  ),
+});
 
 /** Resolve a read target without creating/chmodding a directory. */
 export function serviceDirectoryPath(directory?: string): string {

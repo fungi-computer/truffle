@@ -29,7 +29,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { Knapsack, type KnapsackComputer } from "@fungi.computer/knapsack";
-import { Mycelium, type InvocationContext } from "@fungi.computer/mycelium";
+import {
+  InvalidOperationInput,
+  Mycelium,
+  type InvocationContext,
+} from "@fungi.computer/mycelium";
 import {
   createPrivateInvocationComputer,
   localApprovalDeadline,
@@ -298,7 +302,7 @@ it.each(["run", "start"] as const)(
       ]) {
         await expect(
           computer.call("exec", { operation, ...form, env }, invocation()),
-        ).rejects.toBeInstanceOf(z.ZodError);
+        ).rejects.toBeInstanceOf(InvalidOperationInput);
         await expect(
           access(join(root, "should-not-run")),
         ).rejects.toMatchObject({

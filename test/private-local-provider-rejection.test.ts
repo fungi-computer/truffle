@@ -116,37 +116,49 @@ it("a Sign in with ChatGPT usage limit reaches the turn as the typed usage-limit
   expect(isRetryableAssistantError(result)).toBe(false);
 });
 
-it("a ChatGPT usage limit that arrives as a parsed error event keeps its typed reason, not try again", async () => {
-  const providerText =
-    "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
-  const events = [
-    {
-      type: "response.created",
-      sequence_number: 0,
-      response: { id: "response_limit", status: "in_progress" },
-    },
-    {
-      type: "error",
-      code: "subscription_sharing_usage_limit_exceeded",
-      message: providerText,
-      param: null,
-      sequence_number: 1,
-    },
-  ];
-  const { result, providerError, diagnostic } = await turnFailureFor(
-    () =>
-      new Response(
-        events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
-        { headers: { "content-type": "text/event-stream" } },
-      ),
-  );
-  expect(diagnostic).toBe(
-    "OpenAI usage limit reached on your ChatGPT subscription.",
-  );
-  expect(diagnostic).not.toContain("try again");
-  expect(providerError).toContain(providerText);
-  expect(isRetryableAssistantError(result)).toBe(false);
-});
+// The live service names its events; the OpenAI SDK throws a named error event.
+it.each([
+  ["with the service's event line", (type: string) => `event: ${type}\n`],
+  ["as bare data", () => ""],
+])(
+  "a ChatGPT usage limit inside the answer stream keeps its typed reason, not try again (%s)",
+  async (_name, eventLine) => {
+    const providerText =
+      "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+    const events = [
+      {
+        type: "response.created",
+        sequence_number: 0,
+        response: { id: "response_limit", status: "in_progress" },
+      },
+      {
+        type: "error",
+        code: "subscription_sharing_usage_limit_exceeded",
+        message: providerText,
+        param: null,
+        sequence_number: 1,
+      },
+    ];
+    const { result, providerError, diagnostic } = await turnFailureFor(
+      () =>
+        new Response(
+          events
+            .map(
+              (event) =>
+                `${eventLine(event.type)}data: ${JSON.stringify(event)}\n\n`,
+            )
+            .join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    );
+    expect(diagnostic).toBe(
+      "OpenAI usage limit reached on your ChatGPT subscription.",
+    );
+    expect(diagnostic).not.toContain("try again");
+    expect(providerError).toContain(providerText);
+    expect(isRetryableAssistantError(result)).toBe(false);
+  },
+);
 
 it("a throttling 429 reports the rate limit separately from service availability", async () => {
   const { providerError, diagnostic } = await turnFailure(429, {

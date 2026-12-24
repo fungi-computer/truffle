@@ -1,3 +1,4 @@
+import { OperationRefused } from "@fungi.computer/mycelium";
 import {
   capturePrivateLocalConfigRoot,
   type PrivateLocalConfigRoot,
@@ -119,7 +120,7 @@ export function createPrivateLocalDelegation(
           "archived",
           `Agent ${agentId} is archived; unarchive it to send it work`,
         );
-      throw new Error("Agent is outside this Local project");
+      throw new OperationRefused("Agent is outside this Local project");
     }
     return agents;
   }

@@ -1010,7 +1010,7 @@ describe("private Local service listener", () => {
       },
       () => {
         modelLists += 1;
-        return Promise.resolve(models);
+        return Promise.resolve({ models, failures: [] });
       },
     );
     let record;
@@ -1037,7 +1037,7 @@ describe("private Local service listener", () => {
       expect(await invalidPath.text()).toContain("clientPath");
       const catalogue = await fetch(`${prefix}/models`);
       expect(catalogue.status).toBe(200);
-      expect(await catalogue.json()).toEqual(models);
+      expect(await catalogue.json()).toEqual({ models, failures: [] });
       expect(modelLists).toBe(1);
       const discovery = await fetch(`${prefix}/discover`, {
         method: "POST",

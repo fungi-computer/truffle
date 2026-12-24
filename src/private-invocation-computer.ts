@@ -10,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { KnapsackComputer } from "@fungi.computer/knapsack";
 import {
   CapabilityFailed,
+  InvalidOperationInput,
   type InvocationContext,
 } from "@fungi.computer/mycelium";
 import * as Clock from "effect/Clock";
@@ -885,9 +886,13 @@ export async function createPrivateInvocationComputer(
       const selected = capabilityNameSchema.parse(capabilityId);
       if (selected !== "exec")
         throw new Error(`Computer capability is unavailable: ${selected}`);
-      const request = (processes === undefined ? execInput : shellInput).parse(
-        input,
-      );
+      const decoded = (
+        processes === undefined ? execInput : shellInput
+      ).safeParse(input);
+      // Rules the advertised JSON Schema cannot carry are refused here.
+      if (!decoded.success)
+        throw new InvalidOperationInput(decoded.error.issues);
+      const request = decoded.data;
       // execve passes argv as NUL-terminated C strings; a NUL embedded in the
       // shell command, the direct executable, or any direct arg would
       // silently truncate it instead of running the submitted text. stdin is

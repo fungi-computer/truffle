@@ -39,7 +39,10 @@ import { Writable } from "node:stream";
 import { createLocalFailureLogger } from "./log-event.js";
 import type { SandboxCommand } from "./private-local-containment.js";
 import type { LocalSandboxLaunch } from "./private-invocation-computer.js";
-import type { InvocationContext } from "@fungi.computer/mycelium";
+import {
+  OperationRefused,
+  type InvocationContext,
+} from "@fungi.computer/mycelium";
 
 /**
  * Background processes of the local Computer: the one owner of "a command that
@@ -131,9 +134,11 @@ const directStartInput = z
       path: ["args"],
     },
   );
-const idInput = z.strictObject({ id: processIdSchema });
+/** Any id may be asked for; one this Session does not hold is refused by name. */
+const requestedIdSchema = z.string().max(128);
+const idInput = z.strictObject({ id: requestedIdSchema });
 const readInput = z.strictObject({
-  id: processIdSchema,
+  id: requestedIdSchema,
   offset: z.number().int().nonnegative().default(0),
   maxBytes: z
     .number()
@@ -143,7 +148,7 @@ const readInput = z.strictObject({
     .default(defaultReadBytes),
 });
 const waitInput = z.strictObject({
-  id: processIdSchema,
+  id: requestedIdSchema,
   timeoutMs: z.number().int().min(1).max(maximumWaitMs).default(defaultWaitMs),
 });
 const listOutput = z.strictObject({
@@ -166,15 +171,17 @@ const killOutput = z.strictObject({
 });
 
 /** No process with this id was started in this scope. */
-class PrivateLocalProcessNotFoundError extends Error {
+class PrivateLocalProcessNotFoundError extends OperationRefused {
   constructor(id: string) {
-    super(`Computer process not found: ${id}`);
+    super(
+      `Computer process not found: ${id}. This Session has no background process with that id now. A process ends when the Fungi service restarts; see the current ones with operation "list".`,
+    );
     this.name = "PrivateLocalProcessNotFoundError";
   }
 }
 
 /** Every process slot of this scope or host is occupied. */
-class PrivateLocalProcessLimitError extends Error {
+class PrivateLocalProcessLimitError extends OperationRefused {
   constructor(limit: number, owner: "Session" | "host") {
     super(
       `This ${owner} can run at most ${String(limit)} background processes at once; wait for or kill one with exec first`,

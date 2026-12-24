@@ -13,6 +13,34 @@ import {
 } from "../src/private-provider-rejection.js";
 import { openAIAccessToken } from "./openai-fixtures.js";
 
+it("names the day when the limit resets on another day", () => {
+  const now = new Date(2026, 9, 27, 9, 0).getTime();
+  const message = modelFailureMessage(
+    "anthropic",
+    {
+      rejection: {
+        code: "usage-limit-reached",
+        limit: "seven_day",
+        resetAt: new Date(2026, 9, 30, 14, 30).getTime(),
+      },
+    },
+    now,
+  );
+  expect(message).toContain("30");
+  expect(message).toContain("Oct");
+  expect(message).toContain("14:30");
+});
+
+it("says when a ChatGPT workspace admin set the limit", () => {
+  expect(
+    modelFailureMessage("openai", {
+      rejection: { code: "usage-limit-reached", limit: "workspace" },
+    }),
+  ).toBe(
+    "OpenAI usage limit reached on your ChatGPT subscription. Your workspace admin set this limit.",
+  );
+});
+
 it.each([
   ["anthropic", "Claude"],
   ["openai", "ChatGPT"],
@@ -20,12 +48,16 @@ it.each([
   "names the %s subscription and local reset time without cross-provider instructions",
   (provider, subscription) => {
     expect(
-      modelFailureMessage(provider, {
-        rejection: {
-          code: "usage-limit-reached",
-          resetAt: new Date(2026, 9, 27, 16, 0).getTime(),
+      modelFailureMessage(
+        provider,
+        {
+          rejection: {
+            code: "usage-limit-reached",
+            resetAt: new Date(2026, 9, 27, 16, 0).getTime(),
+          },
         },
-      }),
+        new Date(2026, 9, 27, 9, 0).getTime(),
+      ),
     ).toBe(
       `${provider === "anthropic" ? "Anthropic" : "OpenAI"} usage limit reached on your ${subscription} subscription; resets at 16:00.`,
     );
@@ -222,29 +254,3 @@ it.each([
     expect(modelFailureRetryable(evidence)).toBe(false);
   },
 );
-
-it("shows the Hub's own sentence for a failed call that cost credit, or may have", async () => {
-  const answer = (code: string, message: string) => () =>
-    Promise.resolve(
-      Response.json({ error: { code, message } }, { status: 424 }),
-    );
-  const read = async (fetch: () => Promise<Response>) => {
-    const provider = observeLocalProviderStatus({
-      fetch: Object.assign(fetch, globalThis.fetch),
-    });
-    await provider.fetch("https://hub.test/v1/chat/completions");
-    const failure = {
-      rejection: provider.rejection(),
-      cost: provider.callCost(),
-    };
-    expect(modelFailureRetryable(failure)).toBe(false);
-    return modelFailureMessage("fungi", failure);
-  };
-  for (const code of ["usage_unknown", "failed_and_charged"])
-    expect(await read(answer(code, "The model broke off."))).toBe(
-      "The model broke off.",
-    );
-  expect(await read(answer("other", "Provider words."))).toContain(
-    "rejected the request (HTTP 424)",
-  );
-});

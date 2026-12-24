@@ -119,7 +119,10 @@ import {
   acquireSubscriptionTurn,
   subscriptionNeedsSignIn,
 } from "./subscription-turn.js";
-import { listOfferedLocalModels } from "./private-local-default-model.js";
+import {
+  listOfferedLocalModels,
+  savedCredentialSource,
+} from "./private-local-default-model.js";
 import {
   ensureAgentDefaultModelTable,
   readAgentDefaultModel,
@@ -1101,7 +1104,9 @@ export function createPrivateLocalModelSource(
             ? auth.type === "oauth"
               ? `${provider.name} login`
               : "API key"
-            : auth.source;
+            : auth.source === savedCredentialSource
+              ? `${provider.name} API key`
+              : auth.source;
       return privateLocalEffectiveModelSchema.parse({
         agentName: "Shiitake",
         providerId: provider.id,
@@ -1224,7 +1229,7 @@ export function createPrivateLocalModelSource(
                 upstream: upstream ?? partial,
                 rejection: provider.rejection(upstream),
                 network: provider.networkFailure(),
-                cost: provider.callCost(),
+                fungi: provider.fungiRefusal(),
               };
               const message =
                 cause === undefined || evidence.refusal !== undefined

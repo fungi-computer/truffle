@@ -552,15 +552,18 @@ describe("private Local service manager", () => {
           });
         }
         if (path === `/service/${serviceId}/models`)
-          return Response.json([
-            {
-              providerId: "fixture-provider",
-              providerName: "Fixture Provider",
-              id: "fixture-model",
-              name: "Fixture Model",
-              reasoning: ["low", "medium"],
-            },
-          ]);
+          return Response.json({
+            failures: [],
+            models: [
+              {
+                providerId: "fixture-provider",
+                providerName: "Fixture Provider",
+                id: "fixture-model",
+                name: "Fixture Model",
+                reasoning: ["low", "medium"],
+              },
+            ],
+          });
         return new Response(null, { status: 404 });
       },
     });
@@ -597,15 +600,18 @@ describe("private Local service manager", () => {
         { name: "AbortError" },
       );
       expect(selectRequests).toBe(0);
-      expect(await manager.models()).toEqual([
-        {
-          providerId: "fixture-provider",
-          providerName: "Fixture Provider",
-          id: "fixture-model",
-          name: "Fixture Model",
-          reasoning: ["low", "medium"],
-        },
-      ]);
+      expect(await manager.models()).toEqual({
+        failures: [],
+        models: [
+          {
+            providerId: "fixture-provider",
+            providerName: "Fixture Provider",
+            id: "fixture-model",
+            name: "Fixture Model",
+            reasoning: ["low", "medium"],
+          },
+        ],
+      });
       const discovered = await manager.discover(root);
       expect(discoverRequests).toBe(1);
       expect(discovered.sessions.map(({ title }) => title)).toEqual([

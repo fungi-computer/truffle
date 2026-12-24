@@ -136,7 +136,7 @@ describe("private Pi OpenAI composition", () => {
       supportsTemperature: false,
     });
     expect(
-      (await listPrivateModels(await credentialPath())).find(
+      (await listPrivateModels(await credentialPath())).models.find(
         (choice) =>
           choice.providerId === "anthropic" &&
           choice.id === "claude-sonnet-5-5",
@@ -149,7 +149,7 @@ describe("private Pi OpenAI composition", () => {
   });
 
   it("projects maintained provider identity and auth metadata into choices", async () => {
-    const choices = await listPrivateModels(await credentialPath());
+    const { models: choices } = await listPrivateModels(await credentialPath());
     const releases = choices
       .filter(({ providerId }) => providerId === "openai")
       .map(({ id }) => id);
@@ -257,8 +257,8 @@ describe("private Pi OpenAI composition", () => {
   });
 });
 
-// These releases have no numeric score on AA Intelligence Index v5.0.2,
-// checked 2026-12-19. Older index versions are not comparable with this scale.
+// These releases have no numeric score on AA Intelligence Index v5.1.1,
+// checked 2026-12-24. Older index versions are not comparable with this scale.
 const openaiNotIndexed = new Set([
   "chat-latest",
   "gpt-4.1",
@@ -267,10 +267,6 @@ const openaiNotIndexed = new Set([
   "gpt-4o-2024-08-06",
   "gpt-4o-2024-11-20",
   "gpt-4o-mini",
-  "gpt-5",
-  "gpt-5-mini",
-  "gpt-5-nano",
-  "gpt-5-pro",
   "gpt-5.1",
   "gpt-5.2",
   "gpt-5.2-pro",
@@ -291,21 +287,22 @@ const openaiNotIndexed = new Set([
   "gpt-6.2-astra",
   "gpt-daybreak-blue-latest",
   "gpt-daybreak-red-latest",
-  "o3",
-  "o3-pro",
-  // Specialized releases absent from the pinned 2026-12-19 index snapshot;
+  // Specialized releases absent from the pinned 2026-12-24 index snapshot;
   // a general model's score does not measure its healthcare/cyber variant.
   "gpt-6-astra-healthcare",
   "gpt-6-cyber",
   "gpt-6.1-sol-healthcare",
   "gpt-6.2-astra-healthcare",
   "gpt-6.2-sol-healthcare",
+  "gpt-6-luna-healthcare",
+  "gpt-6.1-terra-healthcare",
+  "gpt-6.3-astra-healthcare",
 ]);
 
 it("scores every indexed OpenAI model in the default Local catalog", async () => {
-  const choices = (await listPrivateModels(await credentialPath())).filter(
-    (choice) => choice.providerId === "openai",
-  );
+  const choices = (
+    await listPrivateModels(await credentialPath())
+  ).models.filter((choice) => choice.providerId === "openai");
   expect(choices.length).toBeGreaterThan(0);
   for (const choice of choices) {
     if (openaiNotIndexed.has(choice.id))
@@ -321,51 +318,55 @@ it("scores every indexed OpenAI model in the default Local catalog", async () =>
 
 // Public release names, independent of provider aliases and the score table.
 const publishedScores = new Map([
-  ["Amazon Ergo", 34.8],
-  ["Claude Fable 5.2", 61.6],
-  ["Claude Haiku 5.5", 34.1],
+  ["Amazon Ergo", 35.1],
+  ["Claude Fable 5.2", 61.9],
+  ["Claude Haiku 5.5", 34.2],
   ["Claude Opus 5.5", 55.1],
-  ["Claude Sonnet 5.5", 52.0],
+  ["Claude Opus 5.6", 65.2],
+  ["Claude Sonnet 5.5", 52.2],
+  ["Claude Sonnet 5.6", 59.3],
   ["Command A+", 5.9],
-  ["DeepSeek V4.1 Flash 1214", 37.7],
+  ["DeepSeek V4.1 Flash 1214", 39.6],
   ["ERNIE 5.5 Flash Preview", 28.9],
-  ["Gemini 4 Carbon", 55.1],
-  ["Gemini 4 Hydrogen", 49.9],
-  ["Gemini 4 Neon", 59.1],
-  ["Gemini Helium", 54.8],
+  ["Gemini 4 Carbon", 55.3],
+  ["Gemini 4 Hydrogen", 50.9],
+  ["Gemini 4 Neon", 59.4],
+  ["Gemini Helium", 55.3],
   ["GLM-5.3-Flash", 25.9],
   ["GLM-5.4", 37.2],
-  ["GPT-6.1 Terra", 47.0],
+  ["GPT-6.1 Terra", 47.1],
   ["GPT-6.2 Sol", 53.8],
   ["GPT-6.3 Astra", 61.5],
   ["GPT-6 Luna", 24.4],
-  ["Grok 4.7", 34.0],
+  ["Grok 4.7", 34.4],
   ["Inkling 2 Mini", 19.0],
-  ["Inkling 2 Small", 27.8],
-  ["Kimi K3.1 Pro", 43.1],
+  ["Inkling 2 Small", 27.9],
+  ["Kimi K3.1 Pro", 43.2],
+  ["Kimi K3.2 Flash", 43.7],
   ["Ling 3.2 Flash", 29.5],
-  ["MiMo-V2.6-Pro", 27.4],
-  ["MiniMax-M4", 42.7],
+  ["MiMo-V2.6-Pro", 27.5],
+  ["MiniMax-M4", 43.4],
   ["Mistral 5 Flash", 36.7],
-  ["Mistral 5 Nano", 33.3],
+  ["Mistral 5 Nano", 33.5],
   ["Mistral Large 4", 24.4],
-  ["Muse Ember 1.1", 37.1],
+  ["Muse Ember 1.1", 37.4],
   ["Muse Glimmer 1.5", 31.0],
-  ["Muse Wonder", 39.9],
+  ["Muse Wonder", 40.3],
   ["Muse Wonder Full", 46.5],
   ["Nemotron 3.5 Super VL", 12.5],
   ["North Mini Code", 3.3],
-  ["Qwen4 35B A3B", 23.9],
-  ["Qwen4 Max", 39.2],
+  ["Qwen4 35B A3B", 24.0],
+  ["Qwen4 Max", 39.4],
   ["Beam 1.0", 15.4],
-  ["Solar Mini 4.5", 22.7],
-  ["Step 5", 36.5],
+  ["Solar Mini 4.5", 22.8],
+  ["Step 5", 36.6],
+  ["SubQ Savant 1.5", 37.5],
   ["Tencent Hy4", 32.2],
   ["Tencent Hy4 Flash", 22.3],
 ]);
 
 it("scores indexed releases across the default Local providers", async () => {
-  const choices = await listPrivateModels(await credentialPath());
+  const { models: choices } = await listPrivateModels(await credentialPath());
   const normalize = (name: string) =>
     name.toLowerCase().replaceAll(/[^a-z0-9+]/gu, "");
   const published = new Map(

@@ -2,28 +2,33 @@ import {
   capturePrivateLocalConfigRoot,
   type PrivateLocalConfigRoot,
 } from "./private-local-config-root.js";
-import type { Api, AuthCheck, Model, Models } from "@earendil-works/pi-ai";
+import type {
+  Api,
+  AuthCheck,
+  Model,
+  Models,
+  Provider,
+} from "@earendil-works/pi-ai";
 import { type ModelPreference } from "@fungi.computer/session-wire/model-preference";
 import { createLocalFailureLogger } from "./log-event.js";
+
+/** Pi's source name for a key the person saved, against one found in the environment. */
+export const savedCredentialSource = "stored credential";
 
 /** One model offered by a signed-in or configured provider, as a provider/model address. */
 export type OfferedLocalModel = Readonly<{ address: string; name: string }>;
 
-/** Return a provider's catalog only when its auth owner admits it. */
-async function offeredCatalog(
+/** What a provider would sign its requests with, or undefined when it cannot. */
+async function offeredAuth(
   models: Models,
   providerId: string,
   signal: AbortSignal,
   configRoot: PrivateLocalConfigRoot,
-): Promise<
-  Readonly<{ catalog: readonly Model<Api>[]; auth: AuthCheck }> | undefined
-> {
+): Promise<AuthCheck | undefined> {
   const logEvent = createLocalFailureLogger(configRoot);
   signal.throwIfAborted();
-  let auth: AuthCheck | undefined;
   try {
-    auth = await models.checkAuth(providerId, { signal });
-    if (auth === undefined) return undefined;
+    return await models.checkAuth(providerId, { signal });
   } catch (cause) {
     // A provider whose login cannot be resolved offers no models here.
     // Explicit selections report their own safe, provider-specific refusal.
@@ -31,15 +36,23 @@ async function offeredCatalog(
     logEvent("model-default.check-auth", cause);
     return undefined;
   }
+}
+
+/** An admitted provider's models, fetched when its catalog is still empty. */
+async function offeredCatalog(
+  models: Models,
+  providerId: string,
+  signal: AbortSignal,
+): Promise<readonly Model<Api>[]> {
   if (models.getModels(providerId).length === 0) {
     const refreshed = await models.refresh({
       providers: [providerId],
       signal,
     });
     signal.throwIfAborted();
-    if (refreshed.aborted || refreshed.errors.has(providerId)) return undefined;
+    if (refreshed.aborted || refreshed.errors.has(providerId)) return [];
   }
-  return { catalog: models.getModels(providerId), auth };
+  return models.getModels(providerId);
 }
 
 /**
@@ -68,33 +81,34 @@ function midTierModel(catalog: readonly Model<Api>[]): Model<Api> | undefined {
  * Luna) when the member is signed in to Fungi. Without a Fungi account it
  * uses Sol for ChatGPT subscriptions and Opus for Claude subscriptions. API
  * keys and other providers keep their catalog default, else their mid-tier model.
+ *
+ * What the person signed in to here pays before a key that only happens to be
+ * in the shell: a subscription, then a key saved with /login, then the rest.
  */
 export async function defaultLocalModel(
   models: Models,
   signal: AbortSignal,
   configRoot: PrivateLocalConfigRoot = capturePrivateLocalConfigRoot(),
 ): Promise<ModelPreference | null> {
-  const providers = models.getProviders();
-  const ordered = [
-    ...providers.filter(({ id }) => id === "fungi"),
-    ...providers.filter(({ id }) => id !== "fungi"),
-  ];
-  for (const provider of ordered) {
-    const offered = await offeredCatalog(
-      models,
-      provider.id,
-      signal,
-      configRoot,
-    );
-    if (offered === undefined) continue;
-    const { catalog, auth } = offered;
+  const admitted: { provider: Provider; auth: AuthCheck }[] = [];
+  for (const provider of models.getProviders()) {
+    const auth = await offeredAuth(models, provider.id, signal, configRoot);
+    if (auth !== undefined) admitted.push({ provider, auth });
+  }
+  const rank = ({ provider, auth }: (typeof admitted)[number]) => {
+    if (provider.id === "fungi") return 0;
+    if (auth.type === "oauth") return 1;
+    return auth.source === savedCredentialSource ? 2 : 3;
+  };
+  for (const { provider, auth } of admitted.sort((a, b) => rank(a) - rank(b))) {
+    const catalog = await offeredCatalog(models, provider.id, signal);
     const subscriptionDefault =
       auth.type !== "oauth"
         ? undefined
         : provider.id === "openai"
           ? "gpt-6.2-sol"
           : provider.id === "anthropic"
-            ? "claude-opus-5-5"
+            ? "claude-opus-5-6"
             : undefined;
     const model =
       catalog.find((entry) => entry.id === subscriptionDefault) ??
@@ -114,13 +128,11 @@ export async function listOfferedLocalModels(
 ): Promise<readonly OfferedLocalModel[]> {
   const offered: OfferedLocalModel[] = [];
   for (const provider of models.getProviders()) {
-    const available = await offeredCatalog(
-      models,
-      provider.id,
-      signal,
-      configRoot,
-    );
-    for (const model of available?.catalog ?? [])
+    if (
+      (await offeredAuth(models, provider.id, signal, configRoot)) === undefined
+    )
+      continue;
+    for (const model of await offeredCatalog(models, provider.id, signal))
       offered.push({ address: `${provider.id}/${model.id}`, name: model.name });
   }
   return offered;

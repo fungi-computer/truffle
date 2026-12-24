@@ -63,8 +63,8 @@ async function openArea() {
       stdout: "ignore",
       stderr: "ignore",
     });
-  const start = async (step: string) => {
-    const child = run(step);
+  const start = async (step: string, environment?: NodeJS.ProcessEnv) => {
+    const child = run(step, environment);
     children.push(child);
     for (let attempt = 0; attempt < 400; attempt += 1) {
       const record = await readServiceRecord(directory);
@@ -110,7 +110,16 @@ test.each(["finish", "stop"])(
   async (step) => {
     const area = await openArea();
     try {
-      const service = await area.start(step);
+      // A command that ends before the service has read its start time gets no
+      // record, so this one ends only once it sees its own.
+      const service = await area.start(
+        step,
+        step === "finish"
+          ? {
+              FIXTURE_COMMAND: `until ls '${area.groups}'/*.json; do sleep 0.02; done`,
+            }
+          : {},
+      );
       expect(await service.trigger()).toBe(200);
       // The cleanup of a finished command is not awaited by anyone; the
       // record it drops last shows that it is over.

@@ -7,7 +7,7 @@ import type {
   SessionAgent,
   Session,
 } from "@fungi.computer/session-wire";
-import type { PrivateLocalModelChoice } from "./local-models.js";
+import type { PrivateLocalModelCatalog } from "./local-models.js";
 import type { PrivateLocalEffectiveModel } from "./private-local-effective-model.js";
 import type { AgentStopAllResult as StopAllResult } from "@fungi.computer/agar/agents";
 import type { ServiceDiagnosticsStatus } from "./private-local-service-log.js";
@@ -229,7 +229,7 @@ export type PrivateLocalServiceManager = Readonly<{
   ) => Promise<LocalAuthResult>;
   models: (
     options?: PrivateLocalServiceRequestOptions,
-  ) => Promise<readonly PrivateLocalModelChoice[]>;
+  ) => Promise<PrivateLocalModelCatalog>;
   /**
    * SIGTERM, then SIGKILL after five seconds; the record and owner lock are
    * cleared either way. An expected identity avoids stopping a replacement

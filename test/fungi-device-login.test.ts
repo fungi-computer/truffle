@@ -149,7 +149,7 @@ it("shows the Hub's page and code, polls until approval and saves the device log
   expect(Object.fromEntries(start?.body ?? [])).toEqual({
     client_id: "fungi-device",
     scope:
-      "openid profile email offline_access models:invoke computer:execute git:tracker billing:read",
+      "openid profile email offline_access models:invoke agents:use computer:execute git:tracker billing:read",
     resource: `${hub}/api/teams`,
   });
   expect(start?.agent).toEqual(expect.stringContaining("Fungi CLI"));

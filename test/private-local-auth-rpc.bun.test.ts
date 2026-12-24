@@ -60,7 +60,7 @@ async function withService(
     () => {
       throw new Error("Auth must not open a Session owner");
     },
-    () => Promise.resolve([]),
+    () => Promise.resolve({ models: [], failures: [] }),
     runAuth,
   );
   const settled = Promise.allSettled([running]);

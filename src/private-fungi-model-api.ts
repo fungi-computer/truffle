@@ -27,6 +27,9 @@ const refusalSchema = z.object({
   error: z.object({ code: z.string().max(256), message: z.string().max(4096) }),
 });
 
+/** Reported to the call's event observer with the sentence the person should read. */
+export const fungiRefusalEvent = "fungi_refusal";
+
 /** Re-check incident policy at dispatch, including in an already-open Local host. */
 function fungiModelsEnabled() {
   return loginAllowed(
@@ -165,7 +168,8 @@ export function createFungiModelApi(
 ): ProviderStreams {
   const fetchFor = (
     baseUrl: string,
-    fetchImpl: FetchFunction = globalThis.fetch,
+    fetchImpl: FetchFunction | undefined = globalThis.fetch,
+    refused: (message: string) => void | Promise<void>,
   ): FetchFunction =>
     Object.assign(
       async (
@@ -173,13 +177,19 @@ export function createFungiModelApi(
         init?: Parameters<FetchFunction>[1],
       ) => {
         const teamName = await resolveTeamName(baseUrl);
-        return fungiModelFetch(
+        const response = await fungiModelFetch(
           baseUrl,
           teamName,
           fetchImpl,
           credentialPath,
           configRoot,
         )(input, init);
+        // Every refusal above is ours, worded for the person.
+        if (!response.ok)
+          await refused(
+            refusalSchema.parse(await response.clone().json()).error.message,
+          );
+        return response;
       },
       { preconnect: fetchImpl.preconnect },
     );
@@ -190,7 +200,12 @@ export function createFungiModelApi(
       return stream(model, context, {
         ...options,
         maxRetries: 0,
-        fetch: fetchFor(model.baseUrl, options?.fetch),
+        fetch: fetchFor(model.baseUrl, options?.fetch, (message) =>
+          options?.onProviderStreamEvent?.(
+            { type: fungiRefusalEvent, message },
+            model,
+          ),
+        ),
       });
     },
     streamSimple(model, context, options) {
@@ -199,7 +214,12 @@ export function createFungiModelApi(
       return streamSimple(model, context, {
         ...options,
         maxRetries: 0,
-        fetch: fetchFor(model.baseUrl, options?.fetch),
+        fetch: fetchFor(model.baseUrl, options?.fetch, (message) =>
+          options?.onProviderStreamEvent?.(
+            { type: fungiRefusalEvent, message },
+            model,
+          ),
+        ),
       });
     },
   };

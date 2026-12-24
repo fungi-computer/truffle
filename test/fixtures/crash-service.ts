@@ -57,7 +57,7 @@ if (isMainThread) {
           await scope.kill(started.id);
         }
         if (step === "leave") await start(command ?? "sleep 300");
-        return [];
+        return { models: [], failures: [] };
       },
       undefined,
       undefined,

@@ -19,7 +19,9 @@ export type { PrivateCredentialStore } from "./private-file-credential-store.js"
 export {
   openPrivateModels,
   listPrivateModels,
+  type PrivateLocalModelCatalog,
   type PrivateLocalModelChoice,
+  type PrivateLocalModelFailure,
   type PrivateModelsOptions,
 } from "./local-models.js";
 export {

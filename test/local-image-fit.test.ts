@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   fitLocalImage,
+  maximumLocalImageInputBytes,
   maximumLocalImagePixels,
   maximumLocalImageViewBytes,
 } from "../src/local-image-fit.js";
@@ -114,6 +115,15 @@ describe("fitLocalImage", () => {
     }
     // Three 1,200 x 900 encodes plus the GIF fixture exceed 5 s at 25% CPU
     // (measured at 5.9 s); retain room for loaded gate runners.
+  });
+
+  it("gives up quickly on a file that only starts like a JPEG", async () => {
+    // image-size before 2.1.0 needed quadratic time for such a file.
+    const hostile = new Uint8Array(maximumLocalImageInputBytes);
+    hostile.set([0xff, 0xd8, 0xff, 0xe0]);
+    await expect(fitLocalImage("hostile.jpg", hostile, signal)).rejects.toThrow(
+      "could not be decoded",
+    );
   });
 
   it("steps down to a smaller edge when 512 px is still over budget", async () => {

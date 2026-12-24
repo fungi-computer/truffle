@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AuthCheck } from "@earendil-works/pi-ai";
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
@@ -127,6 +128,41 @@ it("starts a fresh Agent on Fungi Luna when the member is signed in to Fungi", a
   );
 });
 
+it.each([
+  [
+    "a subscription before keys in the shell",
+    { openai: { type: "oauth", source: "OAuth" } },
+    { providerId: "openai", modelId: "gpt-6.2-sol" },
+  ],
+  [
+    "a key saved with /login before keys in the shell",
+    { openai: { type: "api_key", source: "stored credential" } },
+    { providerId: "openai" },
+  ],
+] as const)("starts on %s", async (_name, signedInHere, expected) => {
+  const models = await signedIn([]);
+  const auth = new Map<string, AuthCheck>([
+    ["amazon-bedrock", { type: "api_key", source: "AWS_PROFILE" }],
+    ["anthropic", { type: "api_key", source: "ANTHROPIC_API_KEY" }],
+    ...Object.entries(signedInHere),
+  ]);
+  vi.spyOn(models, "checkAuth").mockImplementation((provider) =>
+    Promise.resolve(auth.get(provider)),
+  );
+  const signal = new AbortController().signal;
+  expect(await defaultLocalModel(models, signal)).toMatchObject(expected);
+  // An explicit choice still wins.
+  const chosen = { providerId: "anthropic", modelId: "claude-opus-5-5" };
+  expect(
+    await resolveLocalStartupChoice({
+      models,
+      session: chosen,
+      agent: null,
+      signal,
+    }),
+  ).toEqual({ preference: chosen, source: "session" });
+});
+
 it("falls back to another signed-in provider without a Fungi account", async () => {
   const models = await signedIn(["openai"]);
   expect(
@@ -136,7 +172,7 @@ it("falls back to another signed-in provider without a Fungi account", async () 
 
 for (const [providerId, modelId] of [
   ["openai", "gpt-6.2-sol"],
-  ["anthropic", "claude-opus-5-5"],
+  ["anthropic", "claude-opus-5-6"],
 ] as const) {
   it(`starts fresh ${providerId} subscription chats on ${modelId} with medium thinking`, async () => {
     const models = await signedIn([providerId], "oauth");

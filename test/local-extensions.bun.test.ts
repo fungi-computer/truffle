@@ -345,6 +345,14 @@ test("an upgrade keeps the accepted revision until re-enabled; disable and remov
   const upgraded = publish("counter 1.1.0 asks for prompt");
   const next = await owner.add(`git+file://${bare}#main`, project);
   expect(next.revision).toBe(upgraded);
+  // The install says who still runs the old one instead of moving them.
+  expect(next.olderUses).toEqual([
+    {
+      version: "1.0.0",
+      use: { kind: "project", folder: await realpath(project) },
+    },
+    { version: "1.0.0", use: { kind: "agent", store: await realpath(agentA) } },
+  ]);
   const pinned = activationRecord.parse(
     JSON.parse(
       await readFile(

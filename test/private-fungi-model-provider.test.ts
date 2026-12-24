@@ -6,13 +6,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { createModels } from "@earendil-works/pi-ai";
+import { createModels, normalizeContext } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { fauxModelSource, memoryHost } from "@fungi.computer/shiitake/testing";
 import { type ModelPreference } from "@fungi.computer/session-wire/model-preference";
 import { openPrivateModels, listPrivateModels } from "../src/local-models.js";
 import { modelScore } from "@fungi.computer/shiitake/model-list";
-import { modelChoicesSchema } from "../src/private-local-service-discovery.js";
+import { modelCatalogSchema } from "../src/private-local-service-discovery.js";
 import {
   createFungiAccountCredentialStore,
   switchFungiAccountTeam,
@@ -269,7 +269,9 @@ it("lists the refreshed hosted catalog through the signed-in Team, using Hub lim
     cost: catalog.data[0]?.cost,
     default: true,
   });
-  const choices = modelChoicesSchema.parse(await listPrivateModels(path));
+  const { models: choices } = modelCatalogSchema.parse(
+    await listPrivateModels(path),
+  );
   expect(choices).toContainEqual({
     providerId: "fungi",
     providerName: "Fungi",
@@ -353,6 +355,77 @@ for (const [code, status, expected, hubSays = "Original Hub refusal"] of [
   });
 }
 
+for (const [name, status, error, expected] of [
+  [
+    "no credit",
+    429,
+    { code: "insufficient_quota", message: "Hub words" },
+    "Add credits to Garden",
+  ],
+  [
+    "a disputed payment",
+    429,
+    { code: "insufficient_quota", message: creditTakenBackMessages.on_hold },
+    creditTakenBackMessages.on_hold,
+  ],
+  [
+    "a pause",
+    503,
+    { code: "paused", message: "Hub words" },
+    "Fungi models are paused. Try again later.",
+  ],
+  [
+    "the channel's daily budget",
+    429,
+    {
+      code: "daily_limit_reached",
+      message: "This channel's daily inference budget has been reached",
+    },
+    "This channel's daily inference budget has been reached",
+  ],
+  [
+    "a charged failure",
+    424,
+    { code: "failed_and_charged", message: "The model broke off." },
+    "The model broke off.",
+  ],
+] as const)
+  it(`the turn itself says why Fungi refused: ${name}`, async () => {
+    const path = await signedIn();
+    vi.stubGlobal("fetch", (input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return Promise.resolve(
+        url.endsWith("/models")
+          ? Response.json(catalog)
+          : Response.json({ error }, { status }),
+      );
+    });
+    const acquisition = await createPrivateLocalModelSource(
+      await openPrivateModels(path),
+      "fungi",
+      "@fungi/luna",
+      "fixture-fungi-refusal",
+    ).acquire({
+      sessionId: "main",
+      preference: null,
+      signal: new AbortController().signal,
+    });
+    try {
+      if (acquisition.stream === undefined) throw new Error("Missing stream");
+      const stream = await acquisition.stream(
+        acquisition.model,
+        normalizeContext({
+          messages: [{ role: "user", content: "Hello", timestamp: 0 }],
+        }),
+        {},
+      );
+      const result = await stream.result();
+      expect(acquisition.failureReason?.(result)).toBe(expected);
+    } finally {
+      await acquisition.release();
+    }
+  });
+
 it("streams a Fungi reply with usage through Pi's real completion API", async () => {
   const path = await signedIn();
   vi.stubGlobal(
@@ -386,12 +459,21 @@ it("streams a Fungi reply with usage through Pi's real completion API", async ()
   });
 });
 
-it("reports an unreachable Fungi catalog rather than silently returning other providers", async () => {
+it("names an unreachable Fungi catalog and still lists the other providers", async () => {
   const path = await signedIn();
   vi.stubGlobal("fetch", () =>
     Promise.reject(new Error("Fixture network unavailable")),
   );
-  await expect(listPrivateModels(path)).rejects.toThrow("Fungi is unreachable");
+  const listed = modelCatalogSchema.parse(await listPrivateModels(path));
+  expect(listed.failures).toHaveLength(1);
+  expect(listed.failures[0]).toMatchObject({
+    providerId: "fungi",
+    providerName: "Fungi",
+  });
+  expect(listed.failures[0]?.message).toContain("Fungi is unreachable");
+  expect(listed.models.map(({ providerId }) => providerId)).toEqual(
+    expect.arrayContaining(["openai", "anthropic"]),
+  );
   const models = await openPrivateModels(path);
   const error = (await models.refresh({ providers: ["fungi"] })).errors.get(
     "fungi",

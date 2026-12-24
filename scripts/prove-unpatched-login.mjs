@@ -93,7 +93,7 @@ try {
       "--no-audit",
       "--no-fund",
       ...tarballs,
-      "@earendil-works/pi-ai@1.10.0",
+      "@earendil-works/pi-ai@1.11.0",
       "jose@6.2.11",
       "react@18.3.1",
       "react-dom@18.3.1",
@@ -104,7 +104,7 @@ try {
     await readFile(join(install, "package-lock.json"), "utf8"),
   );
   const pi = lock.packages["node_modules/@earendil-works/pi-ai"];
-  assert.equal(pi.version, "1.3.0");
+  assert.equal(pi.version, "1.11.0");
   assert.ok(pi.resolved.startsWith("https://registry.npmjs.org/"));
   const fixture = join(install, "login.mjs");
   await copyFile(

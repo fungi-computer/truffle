@@ -310,7 +310,10 @@ export type LocalExtensionFactoryV1 = (
 
 /** What `add` reports: the summary plus the names of the skills it ships. */
 export type LocalInstalledExtension = LocalExtensionSummary &
-  Readonly<{ skills: readonly string[] }>;
+  Readonly<{
+    skills: readonly string[]; /** Where an older version stays in use after this install. */
+    olderUses: readonly OlderExtensionUse[];
+  }>;
 
 export type LocalExtensionSummary = Readonly<{
   id: string;
@@ -421,6 +424,50 @@ function revisionOnDisk({
   if (logins.length > 0) onDisk.logins = logins;
   if (loginsEntry !== null) onDisk.loginsEntry = loginsEntry;
   return onDisk;
+}
+
+/** One place that keeps using an older version until a person enables it again. */
+export type OlderExtensionUse = Readonly<{
+  version: string;
+  use:
+    | Readonly<{ kind: "project"; folder: string }>
+    | Readonly<{ kind: "agent" | "skills"; store: string }>
+    | Readonly<{ kind: "logins" }>;
+}>;
+
+/** An install moves no activation: a new version may ask for more. */
+function usesOfOtherRevisions(
+  installed: Installed,
+  activations: Activations,
+  id: string,
+  revision: string,
+): readonly OlderExtensionUse[] {
+  const older = (
+    selected: string | undefined,
+    use: OlderExtensionUse["use"],
+  ): OlderExtensionUse[] =>
+    selected === undefined || selected === revision
+      ? []
+      : [
+          {
+            version:
+              installed.extensions[id]?.revisions[selected]?.version ??
+              selected,
+            use,
+          },
+        ];
+  return [
+    ...Object.entries(activations.projects).flatMap(([folder, enabled]) =>
+      older(enabled[id], { kind: "project", folder }),
+    ),
+    ...Object.entries(activations.agents).flatMap(([store, enabled]) =>
+      older(enabled[id]?.revision, {
+        kind: enabled[id]?.capabilities.length === 0 ? "skills" : "agent",
+        store,
+      }),
+    ),
+    ...older(activations.logins[id], { kind: "logins" }),
+  ];
 }
 
 function installedOnDisk(installed: Installed) {
@@ -929,12 +976,18 @@ export function localExtensions(options: LocalExtensionsOptions) {
               ? null
               : join(target, loginsEntry.slice(staging.length + sep.length)),
         };
-        await update((installed) => {
+        const olderUses = await update((installed, activations) => {
           const existing = installed.extensions[manifest.id];
           installed.extensions[manifest.id] = {
             current: revision,
             revisions: { ...existing?.revisions, [revision]: record },
           };
+          return usesOfOtherRevisions(
+            installed,
+            activations,
+            manifest.id,
+            revision,
+          );
         });
         await mkdir(join(root, "packages", manifest.id), { recursive: true });
         await rm(target, { recursive: true, force: true });
@@ -949,6 +1002,7 @@ export function localExtensions(options: LocalExtensionsOptions) {
           terminals: record.terminals.map((terminal) => terminal.id),
           logins: describeLogins(record.logins),
           skills: skillNames,
+          olderUses,
         };
       } finally {
         await rm(staging, { recursive: true, force: true });

@@ -1,3 +1,4 @@
+import { OperationRefused } from "@fungi.computer/mycelium";
 import * as Effect from "effect/Effect";
 import { parseDelegationReceipt } from "@fungi.computer/session-wire";
 import type {
@@ -1361,7 +1362,7 @@ export function createLocalServiceOwners(
           "archived",
           `Agent ${agentId} is archived; unarchive it to work with it`,
         );
-      throw new Error("Agent is outside this Local project");
+      throw new OperationRefused("Agent is outside this Local project");
     }
     /**
      * Run a sender-authenticated question/goal command on an active child.
@@ -1547,7 +1548,7 @@ export function createLocalServiceOwners(
     ) {
       const databasePath = (await targets(signal, "all")).get(agentId);
       if (databasePath === undefined)
-        throw new Error("Agent is outside this Local project");
+        throw new OperationRefused("Agent is outside this Local project");
       let createdBy: string | null;
       try {
         ({ createdBy } = readPrivateLocalAgentProfile(databasePath));

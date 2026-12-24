@@ -70,7 +70,7 @@ import {
 
 const credentialId = "fungi";
 const localScopes =
-  "openid profile email offline_access models:invoke computer:execute git:tracker billing:read";
+  "openid profile email offline_access models:invoke agents:use computer:execute git:tracker billing:read";
 /** The Hub's one ownerless client for RFC 8628 device login. */
 const deviceClientId = "fungi-device";
 const deviceGrantType = "urn:ietf:params:oauth:grant-type:device_code";

@@ -1,5 +1,45 @@
 # @fungi.computer/truffle
 
+## 0.27.3
+
+### Patch Changes
+
+- Changes since 0.27.2:
+
+  - fix(agents): give up quickly on a broken picture
+  - fix(loop): list loops in the shape installed Apps read
+  - fix(agents): name an unknown background process and a refused command
+  - fix(agents): tell an Agent why a call was refused
+  - fix(models): list claude opus 5.6 and sonnet 5.6
+  - fix(loop): repair the checks the loop and sub-agent changes left red
+  - fix(auth): give a device sign-in the permission for Agents and Apps
+  - fix(spore): say where an older extension version stays after an update
+  - fix(spore): keep the other providers in /model when one cannot load its
+    models
+  - fix(truffle): start a first chat on the person's own sign-in, not on a key
+    from the shell
+  - fix(truffle): say why Fungi refused a turn, and on which day a limit resets
+  - fix(mule): recognise a used-up ChatGPT subscription inside the answer
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.49.6
+  - @fungi.computer/approvals@0.6.14
+  - @fungi.computer/knapsack@0.6.6
+  - @fungi.computer/mycelium@0.6.37
+  - @fungi.computer/session-wire@0.0.85
+  - @fungi.computer/shiitake-extensions@0.17.92
+  - @fungi.computer/shiitake@0.29.0
+  - @fungi.computer/nacre@0.19.6
+  - @fungi.computer/graft@0.3.84
+  - @fungi.computer/veil@0.15.1
+  - @fungi.computer/zookeeper@0.1.89
+
 ## 0.27.2
 
 ### Patch Changes

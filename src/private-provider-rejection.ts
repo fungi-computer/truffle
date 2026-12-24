@@ -8,6 +8,7 @@ import {
   providerDisplayNames,
   type ProviderRejection,
 } from "@fungi.computer/mule";
+import { fungiRefusalEvent } from "./private-fungi-model-api.js";
 
 const subscriptionNames: ReadonlyMap<string, string> = new Map([
   ["anthropic", "Claude"],
@@ -21,25 +22,33 @@ export type ModelFailureInput = Readonly<{
   upstream?: AssistantMessage | undefined;
   rejection?: ProviderRejection | undefined;
   network?: "dns" | "offline" | "refused" | undefined;
-  /** The Hub's own sentence for a failed call that cost credit, or may have. */
-  cost?: string | undefined;
+  /** Fungi's own sentence for the call it refused or could not finish. */
+  fungi?: string | undefined;
 }>;
 
-/** The Hub's typed answer to a failed call that is not to be sent again unasked. */
-const decodeFailedCallCost = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      error: Schema.Struct({
-        code: Schema.Literals(["usage_unknown", "failed_and_charged"]),
-        message: Schema.String,
-      }),
-    }),
-  ),
+/** The event `private-fungi-model-api` reports beside a refused call. */
+const decodeFungiRefusal = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal(fungiRefusalEvent),
+    message: Schema.NonEmptyString,
+  }),
 );
-async function failedCallCost(response: Response): Promise<string | undefined> {
-  if (response.status !== 424) return undefined;
-  const decoded = decodeFailedCallCost(await response.clone().text());
-  return Option.isSome(decoded) ? decoded.value.error.message : undefined;
+
+/** A clock time today, with the day when the limit resets on another one. */
+function resetTime(resetAt: number, now: number): string {
+  const time: Intl.DateTimeFormatOptions = {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  };
+  const sameDay =
+    new Date(resetAt).toDateString() === new Date(now).toDateString();
+  return new Intl.DateTimeFormat(
+    undefined,
+    sameDay
+      ? time
+      : { weekday: "short", day: "numeric", month: "short", ...time },
+  ).format(resetAt);
 }
 
 /** Local retries only a typed transient, never cancellation or a turn refusal. */
@@ -56,13 +65,14 @@ export function modelFailureRetryable(failure: ModelFailureInput): boolean {
 export function modelFailureMessage(
   provider: string,
   failure: ModelFailureInput,
+  now: number = Date.now(),
 ): string {
   const name = providerDisplayNames.get(provider) ?? provider;
   if (failure.refusal !== undefined)
     return failure.refusal instanceof ShiitakeError
       ? failure.refusal.message
       : `${failure.refusal.category}: ${failure.refusal.message}`;
-  if (failure.cost !== undefined) return failure.cost;
+  if (failure.fungi !== undefined) return failure.fungi;
   if (failure.network !== undefined) {
     const reason = {
       dns: "DNS lookup failed",
@@ -82,10 +92,12 @@ export function modelFailureMessage(
       account === undefined ? "" : ` on your ${account} subscription`;
     const resetAt = failure.rejection.resetAt;
     const reset =
-      resetAt === undefined
-        ? ""
-        : `; resets at ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(resetAt)}`;
-    return `${name} usage limit reached${subscription}${reset}.`;
+      resetAt === undefined ? "" : `; resets at ${resetTime(resetAt, now)}`;
+    const admin =
+      failure.rejection.limit === "workspace"
+        ? " Your workspace admin set this limit."
+        : "";
+    return `${name} usage limit reached${subscription}${reset}.${admin}`;
   }
   if (failure.rejection?.code === "rate-limit")
     return `${name} rate limit reached; try again shortly.`;
@@ -110,18 +122,16 @@ export function observeLocalProviderStatus(
   options?: Parameters<typeof observeProviderStatus>[0],
 ) {
   let network: ModelFailureInput["network"];
-  let cost: ModelFailureInput["cost"];
+  let fungi: ModelFailureInput["fungi"];
   const upstream = options?.fetch ?? globalThis.fetch;
   const request = async (
     input: Parameters<typeof fetch>[0],
     init?: Parameters<typeof fetch>[1],
   ): Promise<Response> => {
     network = undefined;
-    cost = undefined;
+    fungi = undefined;
     try {
-      const response = await upstream(input, init);
-      cost = await failedCallCost(response);
-      return response;
+      return await upstream(input, init);
     } catch (cause) {
       let current = cause;
       for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
@@ -147,12 +157,18 @@ export function observeLocalProviderStatus(
       throw cause;
     }
   };
+  const status = observeProviderStatus({
+    ...options,
+    fetch: Object.assign(request, upstream),
+  });
   return {
-    ...observeProviderStatus({
-      ...options,
-      fetch: Object.assign(request, upstream),
-    }),
+    ...status,
+    onProviderStreamEvent: (async (data, model) => {
+      const refusal = decodeFungiRefusal(data);
+      if (Option.isSome(refusal)) fungi = refusal.value.message;
+      await status.onProviderStreamEvent(data, model);
+    }) satisfies typeof status.onProviderStreamEvent,
     networkFailure: () => network,
-    callCost: () => cost,
+    fungiRefusal: () => fungi,
   };
 }

@@ -50,7 +50,7 @@ import {
   acquireServiceLock,
   assertNoUntrackedServiceOwner,
   clearAbandonedServiceOwner,
-  modelChoicesSchema,
+  modelCatalogSchema,
   privateLocalServiceVersion,
   readLiveServiceStatus,
   readServiceRegistration,
@@ -106,7 +106,10 @@ export type {
   PrivateLocalSessionInspection,
   PrivateLocalSessionProblem,
 } from "./private-local-service-contract.js";
-export type { PrivateLocalModelChoice } from "./local-models.js";
+export type {
+  PrivateLocalModelCatalog,
+  PrivateLocalModelChoice,
+} from "./local-models.js";
 export type {
   ServiceDiagnosticsStatus,
   ServiceDiagnosticsFailureCode,
@@ -1021,7 +1024,7 @@ export function createPrivateLocalServiceManager(
         throw new Error(
           `Local service model catalogue failed (${String(response.status)})`,
         );
-      return modelChoicesSchema.parse(await response.json());
+      return modelCatalogSchema.parse(await response.json());
     },
     async reload(invocationRoot) {
       const service = await status();

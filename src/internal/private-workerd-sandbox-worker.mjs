@@ -6,7 +6,9 @@ import {
   sandboxNamespacePathsSchema,
   sandboxGuestResultSchema,
 } from "@fungi.computer/mycelium/sandbox-guest";
+import { ResultNotJson } from "@fungi.computer/mycelium/sandbox-failure";
 import {
+  sandboxJsonValue,
   sandboxOperatorValue,
   sandboxValueKind,
 } from "@fungi.computer/mycelium/sandbox-boundary";
@@ -162,12 +164,15 @@ export default {
     try {
       return globalThis.Response.json({
         ok: true,
-        value: jsonValueSchema.parse(guest.data.value),
+        value: sandboxJsonValue(guest.data.value),
       });
     } catch (cause) {
       return failedResponse({
         kind: "result_not_json",
-        valueKind: sandboxValueKind(guest.data.value),
+        valueKind:
+          cause instanceof ResultNotJson
+            ? cause.kind
+            : sandboxValueKind(guest.data.value),
         rawCause: sandboxOperatorValue(cause),
       });
     }

@@ -263,48 +263,63 @@ export type PrivateLocalModelChoice = Readonly<{
   upstream?: string | undefined;
 }>;
 
-/** Refresh configured dynamic catalogs before exposing the bounded owner picker. */
+/** A provider whose model list did not load, with the reason to show. */
+export type PrivateLocalModelFailure = Readonly<{
+  providerId: string;
+  providerName: string;
+  message: string;
+}>;
+
+export type PrivateLocalModelCatalog = Readonly<{
+  models: readonly PrivateLocalModelChoice[];
+  failures: readonly PrivateLocalModelFailure[];
+}>;
+
+/**
+ * Refresh configured dynamic catalogs before exposing the bounded owner picker.
+ * One unreachable provider is named; it never hides the models of the others.
+ */
 export async function listPrivateModels(
   credentialPath?: string,
   options: PrivateModelsOptions = {},
-): Promise<readonly PrivateLocalModelChoice[]> {
+): Promise<PrivateLocalModelCatalog> {
   const models = await openPrivateModels(credentialPath, options);
   const result = await models.refresh();
   if (result.aborted) throw new Error("Model catalog refresh was cancelled");
-  const fungiFailure = result.errors.get("fungi");
-  if (fungiFailure !== undefined) throw fungiFailure;
-  if (result.errors.size > 0)
-    throw new AggregateError(
-      [...result.errors.values()],
-      "Could not refresh model catalogs",
+  const failures = [...result.errors].map(([providerId, error]) => ({
+    providerId,
+    providerName: models.getProvider(providerId)?.name ?? providerId,
+    message: error.message,
+  }));
+  const choices = models
+    .getProviders()
+    .slice()
+    .sort(providerOrder(new Set()))
+    .flatMap((provider) =>
+      models
+        .getModels(provider.id)
+        .slice()
+        .sort(modelOrder(provider.id))
+        .map((model) => ({
+          providerId: provider.id,
+          providerName: provider.name,
+          id: model.id,
+          name: model.name,
+          reasoning: getSupportedThinkingLevels(model).filter(
+            (level): level is ThinkingLevel => level !== "off",
+          ),
+          cost: publishedCost(model.cost),
+          upstream: fungiHostedModelUpstream(model),
+        })),
+    )
+    .map((choice) =>
+      Object.freeze({
+        ...choice,
+        reasoning: Object.freeze(choice.reasoning),
+      }),
     );
-  return Object.freeze(
-    models
-      .getProviders()
-      .slice()
-      .sort(providerOrder(new Set()))
-      .flatMap((provider) =>
-        models
-          .getModels(provider.id)
-          .slice()
-          .sort(modelOrder(provider.id))
-          .map((model) => ({
-            providerId: provider.id,
-            providerName: provider.name,
-            id: model.id,
-            name: model.name,
-            reasoning: getSupportedThinkingLevels(model).filter(
-              (level): level is ThinkingLevel => level !== "off",
-            ),
-            cost: publishedCost(model.cost),
-            upstream: fungiHostedModelUpstream(model),
-          })),
-      )
-      .map((choice) =>
-        Object.freeze({
-          ...choice,
-          reasoning: Object.freeze(choice.reasoning),
-        }),
-      ),
-  );
+  return Object.freeze({
+    models: Object.freeze(choices),
+    failures: Object.freeze(failures),
+  });
 }
