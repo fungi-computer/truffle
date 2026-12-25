@@ -155,6 +155,7 @@ import {
   type LocalSandboxLaunch,
 } from "./private-invocation-computer.js";
 import { localExecRules } from "./private-local-exec-rules.js";
+import { localFullAccessGrants } from "./private-local-project-grants.js";
 import {
   createPrivateLocalComputerProcesses,
   type PrivateLocalComputerProcesses,
@@ -448,6 +449,13 @@ function sidecarPathFor(databasePath: string) {
   return `${databasePath}.owner.sqlite`;
 }
 
+/** The identity an opened store runs as. */
+type LocalAgentOpening = Readonly<{
+  agentId: LocalStoreId;
+  /** The store said Full access, but this computer never gave it. */
+  savedFullAccessIgnored: boolean;
+}>;
+
 function ensureLocalAgentId(
   options: Readonly<{
     database: PrivateSqliteDatabase;
@@ -459,8 +467,9 @@ function ensureLocalAgentId(
     folder: string | undefined;
     mode: LocalPermissionMode | undefined;
     native: NativePayloadStaging | undefined;
+    home: string;
   }>,
-): LocalStoreId {
+): LocalAgentOpening {
   const {
     database,
     databasePath,
@@ -471,7 +480,13 @@ function ensureLocalAgentId(
     folder,
     mode,
     native,
+    home,
   } = options;
+  const fullAccess = localFullAccessGrants(home, project);
+  const writeMode = (value: LocalPermissionMode) =>
+    database
+      .prepare("UPDATE private_local_identity SET mode = ? WHERE singleton = 1")
+      .run(value);
   database.exec("BEGIN IMMEDIATE");
   try {
     database.exec(localIdentityDefinition);
@@ -522,20 +537,26 @@ function ensureLocalAgentId(
               "Child Agent mode exceeds its creator's mode",
             );
           database.exec("COMMIT");
-          return parsed.data;
+          return { agentId: parsed.data, savedFullAccessIgnored: false };
         }
         if (mode !== "full-access") {
           const reason = probeLocalSandbox(project, storedFolder, native);
           if (reason !== undefined) throw new LocalSandboxUnavailable(reason);
         }
-        database
-          .prepare(
-            "UPDATE private_local_identity SET mode = ? WHERE singleton = 1",
-          )
-          .run(mode);
+        writeMode(mode);
+        fullAccess.record(parsed.data, mode);
       }
+      // A store can arrive with someone else's repository. Its saved Full
+      // access counts only when this computer gave it; otherwise it opens
+      // like a new Agent.
+      const savedFullAccessIgnored =
+        mode === undefined &&
+        row.mode === "full-access" &&
+        !fullAccess.has(parsed.data) &&
+        probeLocalSandbox(project, storedFolder, native) === undefined;
+      if (savedFullAccessIgnored) writeMode("workspace");
       database.exec("COMMIT");
-      return parsed.data;
+      return { agentId: parsed.data, savedFullAccessIgnored };
     }
     const agentId = pathAgentId ?? localHostIds.store.generate();
     const selectedFolder = localAgentFolderSchema.parse(folder ?? ".");
@@ -559,8 +580,9 @@ function ensureLocalAgentId(
         selectedFolder,
         selectedMode,
       );
+    fullAccess.record(agentId, selectedMode);
     database.exec("COMMIT");
-    return agentId;
+    return { agentId, savedFullAccessIgnored: false };
   } catch (cause) {
     if (database.isTransaction) {
       try {
@@ -1388,6 +1410,7 @@ export function createPrivateLocalModelSource(
                 });
                 events.end(error);
               } finally {
+                turn.reportAllowance(provider.allowance());
                 if (trace !== undefined)
                   onModelStreamRecord?.({ ...trace, event: "end" });
               }
@@ -1796,7 +1819,6 @@ export async function openPrivateLocalRuntimeHost(
     suppliedModels ??
     (await openPrivateModels(configRoot.credentialPath, { configRoot }));
   const root = await realpath(resolve(input.invocationRoot));
-  await ensurePrivateLocalGitExclude(root);
   const selectedProviderId = input.providerId;
   const selectedModelId = input.modelId;
   if (selectedProviderId !== undefined && selectedProviderId !== "fungi") {
@@ -1827,6 +1849,7 @@ export async function openPrivateLocalRuntimeHost(
     );
     if (reason !== undefined) throw new LocalSandboxUnavailable(reason);
   }
+  await ensurePrivateLocalGitExclude(root);
   const paths = await localDatabasePaths(
     root,
     input.databasePath,
@@ -1862,7 +1885,8 @@ export async function openPrivateLocalRuntimeHost(
     );
     assertLocalStoreProtocol(database, paths.databasePath);
     database.exec("PRAGMA foreign_keys = ON");
-    const agentId = ensureLocalAgentId({
+    const { agentId, savedFullAccessIgnored } = ensureLocalAgentId({
+      home: configRoot.home,
       database,
       databasePath: paths.databasePath,
       project: root,
@@ -2063,7 +2087,7 @@ export async function openPrivateLocalRuntimeHost(
     }
     const escapeLifetime = new AbortController();
     const escapeWaiters = new Map<string, () => void>();
-    const execRules = localExecRules(root);
+    const execRules = localExecRules(root, configRoot.home);
     // An Agent can create .git after opening the Session. That does not make
     // its newly authored config/hooks a protected repository for a grant.
     const grantRepository =
@@ -2566,13 +2590,19 @@ export async function openPrivateLocalRuntimeHost(
       setModel: setAgentModel,
       setMode: (mode) => {
         sandboxOwner.assertModeReady(mode);
+        localFullAccessGrants(configRoot.home, root).record(agentId, mode);
         sandboxDatabase
           .prepare(
             "UPDATE private_local_identity SET mode = ? WHERE singleton = 1",
           )
           .run(mode);
       },
-      sandboxStatus: sandboxOwner.status,
+      sandboxStatus: () => {
+        const status = sandboxOwner.status();
+        return savedFullAccessIgnored && status.mode === "workspace"
+          ? { ...status, savedFullAccessIgnored }
+          : status;
+      },
       setArchived: (archived) => {
         modelDatabase
           .prepare(

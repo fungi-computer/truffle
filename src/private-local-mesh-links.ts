@@ -26,6 +26,7 @@ import type {
   MachineEnrollmentAuthority,
 } from "./private-local-mesh-record.js";
 import { createLocalFailureLogger } from "./log-event.js";
+import { createMachineSignIn } from "./private-local-mesh-sign-in.js";
 
 export type EnrolledLocalMachine = Extract<
   LocalMachineEnrollment,
@@ -38,6 +39,9 @@ export const localMeshLinkKey = (record: EnrolledLocalMachine) =>
     record.scopeId,
     record.deviceId,
   ]);
+const renewEveryMs = 12 * 60 * 60_000;
+const renewRetryMs = 5 * 60_000;
+
 type Channel = ReturnType<typeof createMachineLinkPostChannel>;
 type ServiceLink = {
   record: EnrolledLocalMachine;
@@ -71,6 +75,49 @@ export function createLocalMeshLinks(
     options.configRoot ?? capturePrivateLocalConfigRoot(),
   );
   const account = createLocalMachineEnrollmentAccount(options.credentialPath);
+  const signIn = createMachineSignIn({
+    credentialPath: options.credentialPath,
+    configRoot: options.configRoot ?? capturePrivateLocalConfigRoot(),
+  });
+  let signInNotice: string | undefined;
+  const signIns = new Set<Promise<unknown>>();
+  /**
+   * A stopped link leaves sign-in work running: cutting a token refresh off can
+   * end the whole login. The service waits on `signedIn` once everything else
+   * is saved.
+   */
+  async function unlessStopped<T>(
+    work: Promise<T>,
+    signal: AbortSignal,
+  ): Promise<T | undefined> {
+    signIns.add(work);
+    const done = new AbortController();
+    try {
+      return await Promise.race([
+        work,
+        new Promise<undefined>((resolve) => {
+          if (signal.aborted) resolve(undefined);
+          signal.addEventListener(
+            "abort",
+            () => {
+              resolve(undefined);
+            },
+            { once: true, signal: done.signal },
+          );
+        }),
+      ]);
+    } finally {
+      done.abort();
+      // Still in flight only when the stop won the race.
+      const forget = () => signIns.delete(work);
+      void work.then(forget, forget);
+    }
+  }
+  /** Say each cause once; the link keeps retrying. */
+  const sayEnded = (notice: string | undefined) => {
+    if (notice !== undefined && notice !== signInNotice) console.error(notice);
+    signInNotice = notice;
+  };
   const links = new Map<string, ServiceLink>();
   let stopping = false;
   let refreshing: Promise<void> | undefined;
@@ -98,13 +145,50 @@ export function createLocalMeshLinks(
     );
   }
 
-  // WebSocket's error event does not expose the HTTP upgrade response. A
-  // freshly signed plain GET can surface the receiver's upgrade hint. The
-  // response is NOT signed: this is diagnostic only, never authority to stop.
-  async function upgradeAdvertised(
+  // A connected link signs nothing with the person's login, so without this
+  // the Hub's retention sweep ends that login 30 days after its last refresh.
+  async function renewNow(record: EnrolledLocalMachine): Promise<boolean> {
+    if (record.authority.kind !== "oauth" || !(await current(record)))
+      return true;
+    try {
+      sayEnded(await signIn.renew(record.authority.origin));
+      return true;
+    } catch (cause) {
+      logEvent("mesh-link.renew", cause);
+      return false;
+    }
+  }
+
+  const renew = async (record: EnrolledLocalMachine, signal: AbortSignal) =>
+    (await unlessStopped(renewNow(record), signal)) ?? false;
+
+  /** A day of failed renewals still leaves weeks before the login ends. */
+  async function keepSignedIn(
     record: EnrolledLocalMachine,
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<void> {
+    if (record.authority.kind !== "oauth") return;
+    // A call, not a property read, so each check observes the live signal.
+    const stopped = () => signal.aborted;
+    let renewed = true;
+    while (!stopped()) {
+      try {
+        await timing.wait(renewed ? renewEveryMs : renewRetryMs, signal);
+      } catch (cause) {
+        if (stopped()) return;
+        throw cause;
+      }
+      if (!stopped()) renewed = await renew(record, signal);
+    }
+  }
+
+  // WebSocket's error event does not expose the HTTP upgrade response. A
+  // freshly signed plain GET can surface the receiver's hint. The response is
+  // NOT signed: this is diagnostic only, never authority to stop.
+  async function advertised(
+    record: EnrolledLocalMachine,
+    signal: AbortSignal,
+  ): Promise<"upgrade fungi" | "login_not_current" | undefined> {
     try {
       const url = machineLinkDialUrl(
         record.authority.origin,
@@ -126,12 +210,25 @@ export function createLocalMeshLinks(
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       });
       await response.body?.cancel();
-      return (
-        response.status === 426 &&
-        response.headers.get("x-fungi-machine-link-action") === "upgrade fungi"
-      );
-    } catch {
-      return false;
+      const action = response.headers.get("x-fungi-machine-link-action");
+      if (response.status === 426 && action === "upgrade fungi") return action;
+      if (response.status === 403 && action === "login_not_current")
+        return action;
+      return undefined;
+    } catch (cause) {
+      logEvent("mesh-link.probe", cause);
+      return undefined;
+    }
+  }
+
+  /** The Hub holds an earlier sign-in for this device: move it to this one. */
+  async function signInAgain(record: EnrolledLocalMachine): Promise<void> {
+    const { authority, ...pin } = record;
+    if (authority.kind !== "oauth") return;
+    try {
+      sayEnded(await signIn.rebind(authority.origin, pin));
+    } catch (cause) {
+      logEvent("mesh-link.rebind", cause);
     }
   }
 
@@ -300,46 +397,56 @@ export function createLocalMeshLinks(
           record,
           stop,
           channel: undefined,
-          done: (async (): Promise<"stopped"> => {
-            let failures = 0;
-            let upgradeNotified = false;
-            while (!stopped()) {
-              try {
-                if (!(await current(record))) return "stopped";
+          done: Promise.resolve("stopped"),
+        };
+        const dialing = async () => {
+          let failures = 0;
+          let upgradeNotified = false;
+          while (!stopped()) {
+            try {
+              // Signed out: dial nothing, and resume on the next sign-in.
+              if (await current(record)) {
+                await renew(record, stop.signal);
                 await connection(record, stop.signal, (channel) => {
                   link.channel = channel;
                   if (channel !== undefined) {
                     failures = 0;
                     upgradeNotified = false;
+                    signInNotice = undefined;
                   }
                 });
-              } catch (cause) {
-                if (stopped()) return "stopped";
-                logEvent("mesh-link.connection", cause);
-                const advertised = await upgradeAdvertised(record, stop.signal);
-                if (stopped()) return "stopped";
-                if (advertised) {
-                  // A forged refusal can delay a link, not permanently kill it.
-                  // Emit once per outage and retry at the bounded cap.
-                  if (!upgradeNotified) console.error("upgrade fungi");
-                  upgradeNotified = true;
-                  failures = 5;
-                }
               }
-              try {
-                await timing.wait(
-                  retryMs(failures, timing.random()),
-                  stop.signal,
-                );
-                failures = Math.min(failures + 1, 5);
-              } catch (cause) {
-                if (stopped()) return "stopped";
-                throw cause;
+            } catch (cause) {
+              if (stopped()) return;
+              logEvent("mesh-link.connection", cause);
+              const action = await advertised(record, stop.signal);
+              if (stopped()) return;
+              if (action === "login_not_current")
+                await unlessStopped(signInAgain(record), stop.signal);
+              if (action === "upgrade fungi") {
+                // A forged refusal can delay a link, not permanently kill it.
+                // Emit once per outage and retry at the bounded cap.
+                if (!upgradeNotified) console.error("upgrade fungi");
+                upgradeNotified = true;
+                failures = 5;
               }
             }
-            return "stopped";
-          })(),
+            try {
+              await timing.wait(
+                retryMs(failures, timing.random()),
+                stop.signal,
+              );
+              failures = Math.min(failures + 1, 5);
+            } catch (cause) {
+              if (stopped()) return;
+              throw cause;
+            }
+          }
         };
+        link.done = Promise.all([
+          dialing(),
+          keepSignedIn(record, stop.signal),
+        ]).then((): "stopped" => "stopped");
         links.set(key, link);
       }
     })();
@@ -363,6 +470,10 @@ export function createLocalMeshLinks(
         throw new MachineLinkPostUnavailable({ reason: "closed" });
       }
       return await channel.deliver(envelope);
+    },
+    /** Resolves once no sign-in work is left in flight. */
+    signedIn: async () => {
+      await Promise.allSettled(signIns);
     },
     close: async () => {
       stopping = true;

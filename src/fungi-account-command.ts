@@ -147,6 +147,23 @@ function dollars(money: FungiTeamCredit["available"]): string {
   return `$${whole.toString()}.${rest}`;
 }
 
+/** The Team's spendable Fungi credit in one sentence, or none when signed out. */
+export async function fungiCreditSentence(
+  options: Readonly<{ credentialPath?: string; fetch?: FetchLike }> = {},
+): Promise<string | undefined> {
+  const owner: AccountOwnerOptions = {
+    ...options,
+    credentialPath:
+      options.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
+  };
+  const status = await readFungiAccountStatus(owner);
+  if (status === undefined) return undefined;
+  const balance = await readFungiTeamBalance(owner);
+  return balance.kind === "balance"
+    ? `Fungi credit: ${dollars(balance.credit.available)} left${status.team === undefined ? "" : ` for ${status.team.name}`}.`
+    : `Fungi credit: ${balanceText(balance)}`;
+}
+
 function balanceText(balance: FungiTeamBalance): string {
   if (balance.kind === "balance")
     return `Available ${dollars(balance.credit.available)} (purchased ${dollars(balance.credit.balance)}, reserved ${dollars(balance.credit.reserved)}${balance.credit.included === null ? "" : `, included ${dollars(balance.credit.included.remaining)} left`}).`;

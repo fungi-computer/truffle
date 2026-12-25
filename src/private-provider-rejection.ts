@@ -9,6 +9,10 @@ import {
   type ProviderRejection,
 } from "@fungi.computer/mule";
 import { fungiRefusalEvent } from "./private-fungi-model-api.js";
+import {
+  readProviderAllowance,
+  type ProviderAllowanceWindow,
+} from "./provider-allowance.js";
 
 const subscriptionNames: ReadonlyMap<string, string> = new Map([
   ["anthropic", "Claude"],
@@ -117,12 +121,16 @@ export function modelFailureMessage(
   return `${name} model request failed; try again.`;
 }
 
-/** Retain only system network codes before Mule discards transport exceptions. */
+/**
+ * Keep what this host needs of one call beside Mule's own evidence: system
+ * network codes, and the subscription limits an answer's headers carried.
+ */
 export function observeLocalProviderStatus(
   options?: Parameters<typeof observeProviderStatus>[0],
 ) {
   let network: ModelFailureInput["network"];
   let fungi: ModelFailureInput["fungi"];
+  let allowance: readonly ProviderAllowanceWindow[] = [];
   const upstream = options?.fetch ?? globalThis.fetch;
   const request = async (
     input: Parameters<typeof fetch>[0],
@@ -131,7 +139,10 @@ export function observeLocalProviderStatus(
     network = undefined;
     fungi = undefined;
     try {
-      return await upstream(input, init);
+      const response = await upstream(input, init);
+      const reported = readProviderAllowance(response.headers);
+      if (reported.length > 0) allowance = reported;
+      return response;
     } catch (cause) {
       let current = cause;
       for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
@@ -168,6 +179,8 @@ export function observeLocalProviderStatus(
       if (Option.isSome(refusal)) fungi = refusal.value.message;
       await status.onProviderStreamEvent(data, model);
     }) satisfies typeof status.onProviderStreamEvent,
+    /** Subscription limits from the latest answer that carried any. */
+    allowance: () => allowance,
     networkFailure: () => network,
     fungiRefusal: () => fungi,
   };

@@ -942,6 +942,31 @@ test("refused-subscription metadata survives native RPC and account status", asy
   );
 });
 
+test("a subscription's last known limits survive native RPC", async () => {
+  const limited = {
+    providerId: "anthropic",
+    providerName: "Claude",
+    state: "configured",
+    type: "oauth",
+    allowance: {
+      asOf: 1_793_116_800_000,
+      windows: [
+        { minutes: 300, usedPercent: 42, resetAt: 1_793_120_400_000 },
+        { minutes: 10_080, usedPercent: 13 },
+      ],
+    },
+  } as const;
+  await withService(
+    () => Promise.resolve({ kind: "status", providers: [limited] }),
+    async (manager) => {
+      const owner = localAccountOwner(manager, () => []);
+      assert.deepEqual(await owner.access(new AbortController().signal), [
+        limited,
+      ]);
+    },
+  );
+});
+
 test.each([
   {
     reason: "network",

@@ -442,12 +442,21 @@ export async function runPrivateLocalService(
         phase: shutdown.phase(),
         unfinishedOwners: owners.unfinishedOwners(),
       });
+      // Once closed, only the sign-in wait is left, and the service log that
+      // took the record above is shut. The failure log still writes.
+      if (shutdown.phase() === "closed")
+        reportFailure(
+          "service-listener.stop-timed-out-waiting-for-sign-in-renewal",
+          new Error("A sign-in renewal had not finished"),
+        );
       // A Promise race cannot interrupt Agent.close's uninterruptible work.
       // Committed SQLite facts and recovery references remain for the next
       // owner; do not pretend those unfinished Agents closed successfully.
       process.exit(1);
     }, drainDeadlineMs);
-    const finishing = shutdown.finish();
+    // A sign-in refresh still in flight gets the rest of the drain budget, after
+    // the resume list and the rest of the shutdown are done.
+    const finishing = shutdown.finish().finally(owners.signedIn);
     void finishing.then(
       () => {
         clearTimeout(deadline);

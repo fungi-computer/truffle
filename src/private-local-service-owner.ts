@@ -2300,6 +2300,7 @@ export function createLocalServiceOwners(
   return {
     prepareUpdate,
     refreshMesh: mesh.refresh,
+    signedIn: mesh.signedIn,
     createSession,
     select,
     serve,

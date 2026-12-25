@@ -1,5 +1,73 @@
 # @fungi.computer/truffle
 
+## 0.30.0
+
+### Minor Changes
+
+- Changes since 0.29.0:
+
+  - fix(hub): name the database when it is what is away
+  - fix(prints): say try again once, and match tests to the new words
+  - feat(hub): let paying teams go first when the server is full
+  - fix(hub): plain words for failures and styled pages where a person lands
+  - fix(local): log that a stop ran out of time on a sign-in renewal
+  - fix(local): wait for a sign-in refresh only after a stop has saved its work
+  - fix(local): let a sign-in refresh finish when a machine link stops
+  - fix(local): keep a linked machine signed in
+  - fix(local): give the start screen's sign-in check an end
+  - fix(local): say whose link this is when another member signs in
+  - fix(local): read the live stop signal in the sign-in renewal loop
+  - fix(local): record why the machine link probe failed
+  - fix(local): keep an enrolled machine on its team past thirty days
+  - fix(graft): shrink an editor's large picture instead of refusing it
+  - fix(truffle): keep unrecognised sandbox error text out of the Computer
+    detail
+  - fix(spore): say when nothing is sandboxed and keep command rules in home
+  - fix(truffle): advise only the sandbox cause this machine shows
+  - fix(truffle): say when a Linux host refuses the sandbox namespaces
+  - fix(spore): say how to update when only the status was read
+  - fix(spore): update past a running service of an older version
+  - fix(truffle): drop internal notes from the README
+  - feat(spore): show what is left of a subscription in /usage
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.52.0
+  - @fungi.computer/approvals@0.7.2
+  - @fungi.computer/cairn@0.1.3
+  - @fungi.computer/carrier@0.5.5
+  - @fungi.computer/cordyceps@0.5.7
+  - @fungi.computer/graft@0.3.87
+  - @fungi.computer/knapsack@0.6.9
+  - @fungi.computer/mycelium@0.6.40
+  - @fungi.computer/nacre@0.21.0
+  - @fungi.computer/seam@0.2.34
+  - @fungi.computer/session-wire@0.1.1
+  - @fungi.computer/shiitake-extensions@0.18.2
+  - @fungi.computer/shiitake@0.31.1
+  - @fungi.computer/veil@0.16.0
+  - @fungi.computer/watchdog@0.5.1
+  - @fungi.computer/whistle@0.7.1
+  - @fungi.computer/zookeeper@0.2.2
+  - @fungi.computer/lantern@0.4.15
+  - @fungi.computer/bird-dog@0.3.31
+
 ## 0.29.0
 
 ### Minor Changes

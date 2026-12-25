@@ -10,6 +10,7 @@ import { z } from "zod";
 import { ShiitakeError } from "@fungi.computer/session-wire";
 import { inactiveSubscriptionNotice } from "./local-login.js";
 import { readOpenAIPerson } from "./private-openai-claims.js";
+import type { ProviderAllowanceWindow } from "./provider-allowance.js";
 import {
   subscriptionRefreshFailure,
   SubscriptionRefreshFailure,
@@ -103,6 +104,37 @@ function sameAccount(
   return pinned.person === now.person;
 }
 
+/** What a subscription's last answer said about its limits, and when. */
+export type SubscriptionAllowance = Readonly<{
+  asOf: number;
+  windows: readonly ProviderAllowanceWindow[];
+}>;
+// Kept for as long as this process runs. The person beside it decides who may
+// see it: a different sign-in for the same provider finds nothing here.
+const allowances = new Map<
+  string,
+  Readonly<{ person: string; allowance: SubscriptionAllowance }>
+>();
+
+/** The saved sign-in's own limits as last reported, without asking for them. */
+export async function subscriptionAllowance(
+  models: Pick<Models, "checkAuth">,
+  providerId: string,
+  signal?: AbortSignal,
+): Promise<SubscriptionAllowance | undefined> {
+  const known = allowances.get(providerId);
+  const owner = owners.get(models);
+  if (known === undefined || owner === undefined) return undefined;
+  const saved = await owner.store.read(
+    providerId,
+    signal === undefined ? undefined : { signal },
+  );
+  if (saved?.type !== "oauth") return undefined;
+  return identity(providerId, saved)?.person === known.person
+    ? known.allowance
+    : undefined;
+}
+
 /** One accepted user turn owns one in-memory credential view, never a new vault. */
 export async function acquireSubscriptionTurn(
   models: Models,
@@ -117,6 +149,7 @@ export async function acquireSubscriptionTurn(
     return {
       models,
       refusal: () => undefined,
+      reportAllowance: () => undefined,
       release: () => Promise.resolve(),
     };
   const owner = registration.store;
@@ -343,6 +376,16 @@ export async function acquireSubscriptionTurn(
   return {
     models: scoped,
     refusal: () => refusal ?? refreshFailure,
+    /** Remember what this person's answer said about their limits. */
+    reportAllowance: (windows: readonly ProviderAllowanceWindow[]) => {
+      if (windows.length === 0 || pin?.type !== "oauth") return;
+      const person = identity(providerId, pin)?.person;
+      if (person !== undefined)
+        allowances.set(providerId, {
+          person,
+          allowance: { asOf: Date.now(), windows },
+        });
+    },
     release: () => {
       released = true;
       pin = undefined;

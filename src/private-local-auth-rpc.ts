@@ -44,6 +44,18 @@ const authStatusSchema = z.discriminatedUnion("state", [
     type: z.enum(["oauth", "api_key"]),
     verified: z.boolean().optional(),
     reauthenticate: z.boolean().optional(),
+    allowance: z
+      .object({
+        asOf: z.number(),
+        windows: z.array(
+          z.object({
+            minutes: z.number(),
+            usedPercent: z.number(),
+            resetAt: z.number().optional(),
+          }),
+        ),
+      })
+      .optional(),
   }),
   z.object({
     providerId: z.string(),

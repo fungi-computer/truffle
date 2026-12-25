@@ -1,7 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, afterAll } from "vitest";
 import {
   gitRuleCoverage,
   localExecRules,
@@ -9,6 +10,13 @@ import {
   rulePrefix,
 } from "../src/private-local-exec-rules.js";
 import { localExecEscapeReview } from "../src/private-local-exec-review.js";
+import { localProjectGrantsDirectory } from "../src/private-local-project-grants.js";
+
+/** The person's home: where their Always-allow rules live. */
+const ruleHome = mkdtempSync(join(tmpdir(), "fungi-rule-home-"));
+afterAll(() => {
+  rmSync(ruleHome, { recursive: true, force: true });
+});
 
 const roots: string[] = [];
 async function project() {
@@ -22,7 +30,7 @@ afterEach(async () => {
 });
 
 it("rejects relative git and Git subcommands that alter config or run arbitrary code", async () => {
-  const rules = localExecRules(await project());
+  const rules = localExecRules(await project(), ruleHome);
   for (const sub of ["config", "init", "rebase"]) {
     expect(rulePrefix(["git", sub])).toBeUndefined();
     expect(() => {
@@ -38,7 +46,7 @@ it("rejects relative git and Git subcommands that alter config or run arbitrary 
 it.each(["scripts/build", "tools\\build", "/tmp/build"])(
   "does not offer, store or match path-valued executables: %s",
   async (executable) => {
-    const rules = localExecRules(await project());
+    const rules = localExecRules(await project(), ruleHome);
     expect(rulePrefix([executable, "test"])).toBeUndefined();
     expect(() => {
       rules.add([executable, "test"]);
@@ -68,7 +76,7 @@ it.each([
 ])(
   "refuses case-variant Git and command wrapper %s grants",
   async (executable) => {
-    const rules = localExecRules(await project());
+    const rules = localExecRules(await project(), ruleHome);
     expect(rulePrefix([executable, "git", "push"])).toBeUndefined();
     expect(() => {
       rules.add([executable, "git"]);
@@ -78,7 +86,7 @@ it.each([
 );
 
 it("Git rules exclude executable, output, and local-path remote options", async () => {
-  const rules = localExecRules(await project());
+  const rules = localExecRules(await project(), ruleHome);
   for (const sub of ["push", "fetch", "pull", "diff", "log", "show", "commit"])
     rules.add(["git", sub]);
   for (const argv of [
@@ -101,14 +109,14 @@ it("Git rules exclude executable, output, and local-path remote options", async 
 it("a push grant never accepts --repo=./bare --all without a card", async () => {
   const root = await project();
   await mkdir(join(root, "bare"));
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["git", "push"]);
   expect(rules.matches(["git", "push", "--repo=./bare", "--all"])).toBe(false);
 });
 
 it("a Git grant allows only reviewed options for its exact subcommand", async () => {
   const root = await project();
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   for (const sub of ["push", "fetch", "pull", "log", "remote", "commit"])
     rules.add(["git", sub]);
   for (const argv of [
@@ -133,7 +141,7 @@ it("a Git grant allows only reviewed options for its exact subcommand", async ()
 it("remote inspection grants never accept local paths or mutate remote URLs", async () => {
   const root = await project();
   await mkdir(join(root, "bare"));
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["git", "remote"]);
   expect(rules.matches(["git", "remote", "show", "./bare"])).toBe(false);
   expect(rules.matches(["git", "remote", "get-url", "bare"])).toBe(false);
@@ -149,7 +157,7 @@ it.each(["push", "fetch", "pull"])(
   "git %s never grants an unconfigured bare remote even while the path is absent",
   async (subcommand) => {
     const root = await project();
-    const rules = localExecRules(root);
+    const rules = localExecRules(root, ruleHome);
     rules.add(["git", subcommand]);
     expect(rules.matches(["git", subcommand, "bare"])).toBe(false);
     expect(rules.matches(["git", subcommand, "--", "bare"])).toBe(false);
@@ -157,7 +165,7 @@ it.each(["push", "fetch", "pull"])(
 );
 
 it("configured names and scheme URLs remain grantable after --", async () => {
-  const rules = localExecRules(await project());
+  const rules = localExecRules(await project(), ruleHome);
   for (const subcommand of ["push", "fetch", "pull"]) {
     rules.add(["git", subcommand]);
     expect(
@@ -171,7 +179,7 @@ it("configured names and scheme URLs remain grantable after --", async () => {
 
 it("offers only commands the saved rule can match, without broad Git flag combinations", async () => {
   const root = await project();
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   expect(rulePrefix(["git", "commit", "-am", "message"])).toEqual([
     "git",
     "commit",
@@ -386,17 +394,20 @@ it("Git grants contain no unreachable rebase option branch", async () => {
 it("refuses a bare local directory even when its name looks like a remote", async () => {
   const root = await project();
   await mkdir(join(root, "bare"));
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["git", "push"]);
   expect(rules.matches(["git", "push", "bare"])).toBe(false);
 });
 
 it("old or corrupt project files name the replacement action", async () => {
   const root = await project();
-  await mkdir(join(root, ".fungi"));
+  await mkdir(localProjectGrantsDirectory(ruleHome, root), { recursive: true });
   for (const contents of ['{"version":1,"prefixes":[["git"]]}', "{bad json"]) {
-    await writeFile(join(root, ".fungi", "exec-rules.json"), contents);
-    expect(() => manageLocalExecRules(root, "list")).toThrow(
+    await writeFile(
+      join(localProjectGrantsDirectory(ruleHome, root), "exec-rules.json"),
+      contents,
+    );
+    expect(() => manageLocalExecRules(root, ruleHome, "list")).toThrow(
       /exec-rules\.json.*delete it and reapprove/u,
     );
   }
@@ -404,9 +415,11 @@ it("old or corrupt project files name the replacement action", async () => {
 
 it("two writers cannot silently overwrite each other", async () => {
   const root = await project();
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["pnpm", "install"]);
-  await mkdir(join(root, ".fungi", "exec-rules.lock"));
+  await mkdir(
+    join(localProjectGrantsDirectory(ruleHome, root), "exec-rules.lock"),
+  );
   expect(() => {
     rules.add(["pnpm", "test"]);
   }).toThrow();

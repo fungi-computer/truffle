@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { execFile as execFileCallback } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ import {
   type ApprovalApplyHost,
 } from "@fungi.computer/approvals";
 import type { InvocationContext } from "@fungi.computer/mycelium";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi, afterAll } from "vitest";
 import {
   createPrivateInvocationComputer,
   dispatchApprovedLocalExec,
@@ -20,6 +21,13 @@ import {
 import { localExecEscapeReview } from "../src/private-local-exec-review.js";
 import { localExecRules } from "../src/private-local-exec-rules.js";
 import { createPrivateLocalComputerProcesses } from "../src/private-local-computer-processes.js";
+import { localProjectGrantsDirectory } from "../src/private-local-project-grants.js";
+
+/** The person's home: where their Always-allow rules live. */
+const ruleHome = mkdtempSync(join(tmpdir(), "fungi-rule-home-"));
+afterAll(() => {
+  rmSync(ruleHome, { recursive: true, force: true });
+});
 
 const execFile = promisify(execFileCallback);
 const context: InvocationContext = {
@@ -51,7 +59,7 @@ it("a saved Always allow git commit applies to a later -am; shell asks once", as
     await git(["config", "user.email", "fixture@example.invalid"]);
     await writeFile(join(root, "tracked.txt"), "first\n");
     await git(["add", "tracked.txt"]);
-    const rules = localExecRules(root);
+    const rules = localExecRules(root, ruleHome);
     const ledger = new ApprovalLedger({
       owner: fromNodeSqlite(database),
       home: { kind: "local", id: "commit-reuse" },
@@ -192,7 +200,13 @@ it("a saved Always allow git commit applies to a later -am; shell asks once", as
       })
       .parse(
         JSON.parse(
-          await readFile(join(root, ".fungi", "exec-rules.json"), "utf8"),
+          await readFile(
+            join(
+              localProjectGrantsDirectory(ruleHome, root),
+              "exec-rules.json",
+            ),
+            "utf8",
+          ),
         ),
       );
     expect(saved).toMatchObject({

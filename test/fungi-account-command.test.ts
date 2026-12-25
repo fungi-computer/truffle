@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
 import { createPrivateCredentialStore } from "../src/private-file-credential-store.js";
-import { runFungiAccountCommand } from "../src/fungi-account-command.js";
+import {
+  fungiCreditSentence,
+  runFungiAccountCommand,
+} from "../src/fungi-account-command.js";
 import { readFungiAccountStatus } from "../src/private-fungi-account.js";
 
 const access = "eyJhbGciOiJSUzI1NiJ9.fixture-access-secret.signature";
@@ -226,6 +229,29 @@ it("balance reads a later Hub's credit, and refuses one that lacks a figure", as
   expect(output[0]).not.toContain("later");
   const { granted, expiresAt } = included;
   await expect(balance({ granted, expiresAt })).rejects.toThrow();
+});
+
+it("says in one sentence what credit is left, and nothing when signed out", async () => {
+  expect(await fungiCreditSentence({ credentialPath })).toBeUndefined();
+  await signIn();
+  const { fetch } = hub((teamId) =>
+    Response.json({
+      teamId,
+      balance: usd("1250000"),
+      included: null,
+      reserved: usd("50000"),
+      available: usd("1200000"),
+    }),
+  );
+  expect(await fungiCreditSentence({ credentialPath, fetch })).toBe(
+    "Fungi credit: $12.00 left for Old Team.",
+  );
+  const refused = hub(() => new Response(null, { status: 404 }));
+  expect(
+    await fungiCreditSentence({ credentialPath, fetch: refused.fetch }),
+  ).toBe(
+    "Fungi credit: You are not a current member of the selected Team. Run fungi account teams.",
+  );
 });
 
 it("balance maps each Hub refusal to a typed absence", async () => {

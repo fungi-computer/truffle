@@ -29,7 +29,7 @@ export class FungiDeviceSignInRefused extends Error {
   ) {
     super(
       status === 405
-        ? "The Hub does not allow device sign-in at this address (HTTP 405)."
+        ? "This address doesn't accept sign-in with a code. Run fungi login to sign in with the browser instead."
         : stage === "start" && status === 429
           ? "Too many device sign-ins from this network. Wait an hour and try again."
           : stage === "approval" && cause.code === "access_denied"

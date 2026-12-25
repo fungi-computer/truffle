@@ -1,3 +1,8 @@
+import {
+  AppFailureCodec,
+  databaseUnavailableMessage,
+} from "@fungi.computer/agar/failure";
+import { startWithoutDatabaseMessage } from "@fungi.computer/agar/computer-contracts";
 import { correlationKey } from "@fungi.computer/cairn";
 import { setTimeout as delay } from "node:timers/promises";
 import type { FetchLike } from "@modelcontextprotocol/client";
@@ -108,6 +113,16 @@ export type Options = Readonly<{
   signal?: AbortSignal;
 }>;
 
+async function saysDatabaseUnavailable(response: Response): Promise<boolean> {
+  if (
+    response.status !== 503 ||
+    response.headers.get("Content-Type")?.includes("json") !== true
+  )
+    return false;
+  const body: unknown = await response.clone().json();
+  return AppFailureCodec.stated(body)?.reason === "database_unavailable";
+}
+
 async function control<T extends z.ZodType>(
   endpoint: URL,
   operation: "list" | "state" | "start" | "stop" | "delete",
@@ -119,15 +134,33 @@ async function control<T extends z.ZodType>(
   options: Options,
 ): Promise<z.output<T>> {
   options.signal?.throwIfAborted();
+  const request = options.fetch ?? fetch;
+  const refused = { databaseAway: false };
   const text = await callFungiMcpControl(
     endpoint,
     operation === "state"
       ? // A Hub from before `reason` refuses the key; ask it plainly instead.
         `try { return await computers.state(${JSON.stringify({ ...input, reason: true })}); } catch { return await computers.state(${JSON.stringify(input)}); }`
       : `return await computers.${operation}(${JSON.stringify(input)});`,
-    { ...options, timeoutMs: operation === "start" ? 30 * 60 * 1_000 : 60_000 },
+    {
+      ...options,
+      // The transport drops what a refused request said; keep this one cause.
+      fetch: async (input, init) => {
+        const response = await request(input, init);
+        if (await saysDatabaseUnavailable(response))
+          refused.databaseAway = true;
+        return response;
+      },
+      timeoutMs: operation === "start" ? 30 * 60 * 1_000 : 60_000,
+    },
   );
   options.signal?.throwIfAborted();
+  if (text === undefined && refused.databaseAway)
+    throw new Error(
+      operation === "start"
+        ? startWithoutDatabaseMessage
+        : databaseUnavailableMessage,
+    );
   if (text === undefined)
     throw new Error(
       "The Hub did not complete Computer control. Check your Team login and access, then retry.",

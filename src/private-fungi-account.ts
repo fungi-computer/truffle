@@ -1885,6 +1885,13 @@ function cachedFungiAccess(
   return cached.access;
 }
 
+/** When the saved access token ends; changes with every refresh and sign-in. */
+export async function fungiAccessExpiry(
+  credentialPath: string,
+): Promise<number | undefined> {
+  return (await readCredential(credentialPath))?.expires;
+}
+
 /**
  * One cross-process credential lock serves MCP and model access, but only
  * when the saved access token actually needs it: a plain read never takes

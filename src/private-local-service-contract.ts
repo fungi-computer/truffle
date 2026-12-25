@@ -184,7 +184,9 @@ export type PrivateLocalServiceManager = Readonly<{
    * Ensure a service of this build: reuse a match, otherwise stop the
    * registered one and start this build's. Once this client has reached a
    * service it keeps any service of its protocol and throws
-   * `LocalServiceUpdated` for another protocol. Every request starts here.
+   * `LocalServiceUpdated` for another protocol. Before that, the installed
+   * client replaces a service of another protocol once that service says it
+   * is idle. Every request starts here.
    * A diagnostic start with replaceRunning=false preserves live services.
    * A registration whose process is proven gone can be cleared before startup.
    */

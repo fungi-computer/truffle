@@ -1,4 +1,5 @@
 import { privateFungiAccountOAuthProvider } from "../src/private-fungi-account.js";
+import { AppFailureCodec } from "@fungi.computer/agar/failure";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runInNewContext } from "node:vm";
@@ -862,6 +863,48 @@ it.each(["running", "start_failed", "sleeping", "request-error"] as const)(
           },
         }) as Promise<FakeComputerReply>;
       },
+    );
+  },
+);
+
+it.each([
+  [
+    "start",
+    "We can't reach our database right now, so this Computer can't start. Nothing is lost. Try again in a moment.",
+  ],
+  ["list", "We can't reach our database right now. Try again in a moment."],
+] as const)(
+  "says our database is away when the Hub refuses to %s, not to check the login",
+  async (operation, words) => {
+    let away = operation === "list";
+    await withHub(
+      async (options) => {
+        const hub: FetchLike = async (input, init) => {
+          const { method } = new Request(input.toString(), init);
+          return away && method === "POST"
+            ? AppFailureCodec.toResponse({
+                reason: "database_unavailable",
+                retryable: true,
+              })
+            : options.fetch(input, init);
+        };
+        const asked = { ...options, fetch: hub };
+        await expect(
+          operation === "list"
+            ? listPrivateTeamComputers(endpoint, asked)
+            : startPrivateTeamComputer(endpoint, "cedar", {
+                ...asked,
+                // The directory was read; the database goes away after it.
+                onState: () => {
+                  away = true;
+                },
+              }),
+        ).rejects.toThrow(words);
+      },
+      () => ({
+        computers: [{ computerId: "a", name: "cedar" }],
+        nextOffset: null,
+      }),
     );
   },
 );

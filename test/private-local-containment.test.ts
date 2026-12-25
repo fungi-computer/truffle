@@ -881,6 +881,7 @@ describe("Local containment admission", () => {
         kind: "unsupported",
         message:
           "Workspace on unsupported needs a supported OS sandbox; use --yolo or run on macOS/Linux.",
+        diagnosis: "The sandbox runs on macOS and Linux, not unsupported.",
       },
     });
   });
@@ -1506,4 +1507,72 @@ describe("hidden records under a writable HOME", () => {
       /hidden record through a symlink/u,
     );
   });
+});
+
+const uidMap = "bwrap: setting up uid map: Permission denied";
+const sysctlAdvice =
+  "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0";
+const dockerAdvice = "--security-opt seccomp=unconfined";
+
+it.each([
+  {
+    name: "AppArmor restriction on",
+    stderr: uidMap,
+    appArmorRestrictsNamespaces: true,
+    docker: false,
+    advises: [sysctlAdvice, "every program on this machine"],
+  },
+  {
+    name: "AppArmor restriction off",
+    stderr: uidMap,
+    appArmorRestrictsNamespaces: false,
+    docker: false,
+    advises: ["needs a working bwrap installation"],
+  },
+  {
+    name: "in a container",
+    stderr:
+      "bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces.",
+    appArmorRestrictsNamespaces: false,
+    docker: true,
+    advises: [dockerAdvice, "most of Docker's protection"],
+  },
+  {
+    name: "in a container on a restricted host",
+    stderr: "bwrap: Can't mount proc on /newroot/proc: Operation not permitted",
+    appArmorRestrictsNamespaces: true,
+    docker: true,
+    advises: [sysctlAdvice, "on the Docker host", dockerAdvice],
+  },
+  {
+    name: "another refusal on a restricted host",
+    stderr:
+      "bwrap: Can't bind mount /oldroot/x on /newroot/x: Operation not permitted",
+    appArmorRestrictsNamespaces: true,
+    docker: true,
+    advises: ["needs a working bwrap installation"],
+  },
+])("advises only the real cause of a refused Linux probe: $name", (refusal) => {
+  const project = fixture();
+  const result = establishLocalSandbox(
+    {
+      project,
+      folder: join(project, "agent"),
+      mode: "workspace",
+      temporaryDirectory: hostFixture(),
+      platform: "linux",
+    },
+    commandPayload,
+    () => ({ status: 1, stderr: refusal.stderr, signal: null }),
+    () => refusal,
+  );
+  expect(result.state).toBe("unavailable");
+  if (result.state !== "unavailable") return;
+  const { message, diagnosis } = result.reason;
+  for (const advice of refusal.advises) expect(message).toContain(advice);
+  for (const advice of [sysctlAdvice, dockerAdvice])
+    expect(message.includes(advice)).toBe(refusal.advises.includes(advice));
+  expect(message).toContain(refusal.stderr);
+  expect(diagnosis).toContain(refusal.stderr);
+  expect(diagnosis).not.toContain("--yolo");
 });

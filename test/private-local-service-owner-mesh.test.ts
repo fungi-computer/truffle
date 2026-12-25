@@ -1,5 +1,7 @@
 import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { expect, it } from "vitest";
@@ -9,6 +11,8 @@ import type {
 } from "@fungi.computer/carrier/post";
 import type { Session } from "@fungi.computer/session-wire";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
+import { createPrivateCredentialStore } from "../src/private-file-credential-store.js";
+import { createLocalMachineEnrollmentAccount } from "../src/private-fungi-account.js";
 import { createLocalMeshLinks } from "../src/private-local-mesh-links.js";
 import { createLocalServiceOwners } from "../src/private-local-service-owner.js";
 import type { PrivateLocalMailRouting } from "../src/private-local-delegation.js";
@@ -88,6 +92,7 @@ it("forwards a mesh Held receipt through the Local service owner's mail route", 
         return Promise.resolve(meshResult);
       },
       close: () => Promise.resolve(),
+      signedIn: () => Promise.resolve(),
     };
   };
   const openRuntime: OpenLocalServiceRuntime = (options) => {
@@ -237,6 +242,138 @@ it("forwards a mesh Held receipt through the Local service owner's mail route", 
     ]);
     expect(deliveries).toHaveLength(1);
   } finally {
+    await owners.close();
+    await rm(root, { recursive: true });
+  }
+});
+
+it("saves the Agents to resume while a sign-in refresh never returns", async () => {
+  const root = await mkdtemp(join(tmpdir(), "local-service-owner-sign-in-"));
+  const databasePath = join(root, "agent.sqlite");
+  const credentialPath = join(root, "credentials.json");
+  const recoveryPath = join(root, "owners.json");
+  await writeFile(databasePath, "fixture");
+  // A Hub that answers discovery and never answers the token request.
+  const asked = Promise.withResolvers<undefined>();
+  const hub = createServer((request, response) => {
+    if (request.url?.startsWith("/token")) {
+      asked.resolve(undefined);
+      return;
+    }
+    const metadata = request.url?.startsWith(
+      "/.well-known/oauth-protected-resource",
+    )
+      ? { resource: `${origin}/api/teams`, authorization_servers: [origin] }
+      : {
+          issuer: origin,
+          authorization_endpoint: `${origin}/authorize`,
+          token_endpoint: `${origin}/token`,
+          response_types_supported: ["code"],
+          code_challenge_methods_supported: ["S256"],
+        };
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify(metadata));
+  });
+  await new Promise<void>((resolve) => {
+    hub.listen(0, "127.0.0.1", resolve);
+  });
+  // SAFETY: a server listening on a TCP port reports an AddressInfo.
+  const origin = `http://127.0.0.1:${String((hub.address() as AddressInfo).port)}`;
+  await createPrivateCredentialStore(credentialPath).modify("fungi", () =>
+    Promise.resolve({
+      type: "oauth",
+      issuer: origin,
+      clientId: "fungi-device",
+      access: "fixture-access",
+      refresh: "fixture-refresh",
+      expires: 0,
+    }),
+  );
+  await createLocalMachineEnrollmentAccount(credentialPath).update(
+    { kind: "oauth", origin },
+    () => [
+      {
+        state: "enrolled",
+        requestId: "sign-in",
+        target: { kind: "oauth", teamId: "team" },
+        scopeId: "team",
+        deviceId: "machine",
+        publicKey: "A".repeat(44),
+        privateKey: "A".repeat(64),
+        invocationRoot: root,
+        machineLabel: "Sign in",
+        agents: [],
+        bindings: [],
+      },
+    ],
+  );
+  const openRuntime: OpenLocalServiceRuntime = () =>
+    Promise.resolve({
+      databasePath,
+      agentId: "busy",
+      name: "busy",
+      capabilities: fixtureCapabilities,
+      listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
+      createSession: () => Promise.resolve("unused"),
+      deleteSession: () => Promise.resolve(false),
+      extensions: unusedExtensions,
+      effectiveModel: fixtureEffectiveModel,
+      ...fixtureModelControls,
+      ...fixtureMailControls,
+      idle: () => Promise.resolve({ idle: false, wakeAt: null }),
+      getSession: (sessionId: string) =>
+        // SAFETY: The fixture observes only the Session address.
+        ({ address: `session:${sessionId}` }) as Session,
+      bindSessionPath: () => true,
+      close: () => Promise.resolve(),
+    });
+  let signedIn: (() => Promise<void>) | undefined;
+  const owners = createLocalServiceOwners(
+    openRuntime,
+    root,
+    undefined,
+    60_000,
+    undefined,
+    undefined,
+    {
+      home: root,
+      credentialPath,
+      serviceDirectory: join(root, ".fungi", "service"),
+      logDirectory: join(root, ".fungi", "logs"),
+    },
+    (options) => {
+      const links = createLocalMeshLinks(options);
+      signedIn = links.signedIn;
+      return links;
+    },
+  );
+  try {
+    await owners.restore();
+    await owners.select({
+      invocationRoot: root,
+      databasePath,
+      sessionId: "main",
+    });
+    await owners.refreshMesh();
+    await asked.promise;
+    const closing = Date.now();
+    await owners.close();
+    // Inside the service's 4 s drain budget, long before the request times out.
+    expect(Date.now() - closing).toBeLessThan(4_000);
+    expect(JSON.parse(await readFile(recoveryPath, "utf8"))).toEqual([
+      { invocationRoot: root, databasePath },
+    ]);
+    let done = false;
+    const waiting = signedIn?.().then(() => {
+      done = true;
+    });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    hub.closeAllConnections();
+    await waiting;
+  } finally {
+    hub.closeAllConnections();
+    hub.close();
     await owners.close();
     await rm(root, { recursive: true });
   }

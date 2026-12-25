@@ -28,7 +28,9 @@ export { sandboxStatusSchema } from "./private-local-sandbox.js";
 
 /**
  * The client-service wire contract. Bump it with any change an older client
- * cannot read; a running client then asks its window to restart.
+ * cannot read; a running client then asks its window to restart. The update
+ * questions (`serviceUpdateAddress`) must keep working across a bump, and the
+ * upgrade proof must start from the last release before it.
  */
 export const privateLocalServiceProtocol = 7;
 
@@ -77,6 +79,12 @@ const serviceRecordSchema = z.strictObject({
   }),
 });
 export type ServiceRecord = z.infer<typeof serviceRecordSchema>;
+/** Where a service of any protocol answers whether its Sessions are idle. */
+const serviceUpdateAddressSchema = z.object({
+  serviceId: serviceRecordSchema.shape.serviceId,
+  baseUrl: serviceRecordSchema.shape.baseUrl,
+});
+export type ServiceUpdateAddress = z.infer<typeof serviceUpdateAddressSchema>;
 /** Mandatory live diagnostics; never written into the registration pointer. */
 export const liveServiceStatusSchema = serviceRecordSchema.extend({
   diagnostics: serviceDiagnosticsStatusSchema,
@@ -228,9 +236,7 @@ export async function readServiceRegistration(
   if (!lifecycle.success) {
     // A service from before the PID was recorded cannot be signalled; name it
     // rather than treating it as an unidentified, safely replaceable record.
-    const older = serviceRecordSchema
-      .pick({ serviceId: true, baseUrl: true })
-      .safeParse(json);
+    const older = serviceUpdateAddressSchema.safeParse(json);
     if (older.success)
       throw new LocalServiceRecordWithoutPid(directory, older.data);
     return { kind: "unidentified" };
@@ -238,6 +244,18 @@ export async function readServiceRegistration(
   if (lifecycle.data.protocol !== privateLocalServiceProtocol)
     return { kind: "other-protocol", lifecycle: lifecycle.data };
   return { kind: "current", record: serviceRecordSchema.parse(json) };
+}
+
+/**
+ * The address for the two update questions, which keep their path and answer
+ * in every protocol: an update always meets the service of the release before
+ * it. Undefined when the record names no address this client can read.
+ */
+export function serviceUpdateAddress(
+  registration: Exclude<ServiceRegistration, { kind: "unidentified" }>,
+): ServiceUpdateAddress | undefined {
+  if (registration.kind === "current") return registration.record;
+  return serviceUpdateAddressSchema.safeParse(registration.lifecycle).data;
 }
 
 /** `service.json` was written by a service too old to record its PID. */

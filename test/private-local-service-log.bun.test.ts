@@ -388,3 +388,107 @@ test("an owned service keeps status and real turns working after a reported nati
     }
   }
 });
+
+test("a stop that runs out of time on a sign-in renewal says so in the log", async () => {
+  const entry = new URL(
+    "../src/private-local-service-process.ts",
+    import.meta.url,
+  );
+  const { createPrivateCredentialStore, resolveDefaultCredentialPath } =
+    await import("../src/private-file-credential-store.js");
+  const { createLocalMachineEnrollmentAccount } =
+    await import("../src/private-fungi-account.js");
+  const root = await ownedFixture("sign-in-stop-");
+  const home = join(root, "home");
+  const directory = join(home, ".fungi", "service");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await mkdir(join(home, "tmp"), { recursive: true, mode: 0o700 });
+  // A Hub that answers discovery and never answers the token request.
+  const asked = Promise.withResolvers<undefined>();
+  const hub = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => {
+      const { pathname, origin } = new URL(request.url);
+      if (pathname === "/token") {
+        asked.resolve(undefined);
+        return new Promise<Response>(() => undefined);
+      }
+      return Response.json(
+        pathname.startsWith("/.well-known/oauth-protected-resource")
+          ? { resource: `${origin}/api/teams`, authorization_servers: [origin] }
+          : {
+              issuer: origin,
+              authorization_endpoint: `${origin}/authorize`,
+              token_endpoint: `${origin}/token`,
+              response_types_supported: ["code"],
+              code_challenge_methods_supported: ["S256"],
+            },
+      );
+    },
+  });
+  const origin = hub.url.origin;
+  const credentialPath = resolveDefaultCredentialPath(home);
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    await createPrivateCredentialStore(credentialPath).modify("fungi", () =>
+      Promise.resolve({
+        type: "oauth",
+        issuer: origin,
+        clientId: "fungi-device",
+        access: "fixture-access",
+        refresh: "fixture-refresh",
+        expires: 0,
+      }),
+    );
+    await createLocalMachineEnrollmentAccount(credentialPath).update(
+      { kind: "oauth", origin },
+      () => [
+        {
+          state: "enrolled",
+          requestId: "sign-in",
+          target: { kind: "oauth", teamId: "team" },
+          scopeId: "team",
+          deviceId: "machine",
+          publicKey: "A".repeat(44),
+          privateKey: "A".repeat(64),
+          invocationRoot: root,
+          machineLabel: "Sign in",
+          agents: [],
+          bindings: [],
+        },
+      ],
+    );
+    child = spawn(process.execPath, [fileURLToPath(entry), directory], {
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        HOME: home,
+        TMPDIR: join(home, "tmp"),
+        XDG_CONFIG_HOME: join(home, ".config"),
+        XDG_DATA_HOME: join(home, "data"),
+        XDG_CACHE_HOME: join(home, "cache"),
+      },
+      stdio: "ignore",
+    });
+    const exited = once(child, "exit");
+    await asked.promise;
+    child.kill("SIGTERM");
+    await exited;
+    expect(child.exitCode).toBe(1);
+    const log = await fs.promises.readFile(
+      join(home, ".fungi", "logs", "local.jsonl"),
+      "utf8",
+    );
+    expect(log).toContain(
+      '"operation":"service-listener.stop-timed-out-waiting-for-sign-in-renewal"',
+    );
+  } finally {
+    if (child?.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await once(child, "exit");
+    }
+    await hub.stop(true);
+    await rm(root, { recursive: true, force: true });
+  }
+});

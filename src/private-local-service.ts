@@ -66,7 +66,9 @@ import {
   serviceDirectory,
   serviceDirectoryPath,
   serviceOwnerIsLive,
+  serviceUpdateAddress,
   type ServiceRecord,
+  type ServiceUpdateAddress,
   type LiveServiceStatus,
   type ServiceRegistration,
 } from "./private-local-service-discovery.js";
@@ -232,10 +234,23 @@ export class LocalServiceUnreadableResponse extends Error {
  */
 export class LocalServiceUpdated extends Error {
   override readonly name = "LocalServiceUpdated";
-  constructor() {
-    super("The Fungi service was updated. Restart this window.");
+  constructor(
+    message = "The Fungi service was updated. Restart this window.",
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
   }
 }
+
+/**
+ * This client is new, and the live service is from another version and cannot
+ * say whether it is idle. Restarting changes nothing; only a stop does.
+ */
+const serviceNeedsStop = (cause?: unknown) =>
+  new LocalServiceUpdated(
+    "A Fungi service from another version is still running and could not say whether it is working. When your turns are finished, run fungi stop, then try again. Saved Sessions are kept.",
+    { cause },
+  );
 
 /** Construction does not start a service or open a store. Call start/connect explicitly. */
 export function createPrivateLocalServiceManager(
@@ -304,12 +319,19 @@ export function createPrivateLocalServiceManager(
       registration?.kind === "other-protocol" &&
       (await serviceOwnerIsLive(directory))
     )
-      throw new LocalServiceUpdated();
+      throw reachedService
+        ? new LocalServiceUpdated()
+        : new LocalServiceUpdated(
+            "A Fungi service from another version is still running. Run fungi to update it.",
+          );
     if (registration?.kind !== "current") return undefined;
     const probe = await readLiveServiceStatus(registration.record, timeoutMs);
     return probe.kind === "running" ? probe.service : undefined;
   }
-  async function updateReadiness(service: LiveServiceStatus, reserve: boolean) {
+  async function updateReadiness(
+    service: ServiceUpdateAddress,
+    reserve: boolean,
+  ) {
     const response = await fetch(
       `${service.baseUrl}/service/${service.serviceId}/${reserve ? "prepare-update" : "update-readiness"}`,
       {
@@ -320,13 +342,32 @@ export function createPrivateLocalServiceManager(
     );
     if (!response.ok)
       throw new Error(
-        "This service cannot confirm that every Session is idle. Leave it running until its turns finish, then stop it explicitly before updating.",
+        "This service cannot confirm that every Session is idle. When its turns are finished, run fungi stop, then try again.",
       );
     return z
       .object({ kind: z.enum(["idle", "busy"]) })
       .parse(await response.json());
   }
+  /** Ask a live service of another protocol; one that cannot answer is left alone. */
+  async function otherProtocolReadiness(
+    registration: Exclude<ServiceRegistration, { kind: "unidentified" }>,
+    reserve: boolean,
+  ) {
+    const address = serviceUpdateAddress(registration);
+    if (address === undefined) throw serviceNeedsStop();
+    try {
+      return await updateReadiness(address, reserve);
+    } catch (cause) {
+      throw serviceNeedsStop(cause);
+    }
+  }
   async function prepareUpdate() {
+    const registration = await readServiceRegistration(selectedDirectory);
+    if (
+      registration?.kind === "other-protocol" &&
+      (await serviceOwnerIsLive(selectedDirectory))
+    )
+      return otherProtocolReadiness(registration, false);
     const service = await status();
     if (service !== undefined) return updateReadiness(service, false);
     if (await serviceOwnerIsLive(selectedDirectory))
@@ -405,14 +446,17 @@ export function createPrivateLocalServiceManager(
         `The Fungi lease owner in ${directory} does not match service.json; retry after the owner registers itself. No process was signalled.`,
       );
     if (whenIdle) {
-      if (registration.kind !== "current") throw new LocalServiceUpdated();
-      const probe = await readLiveServiceStatus(registration.record);
-      if (
-        probe.kind !== "running" ||
-        (await updateReadiness(probe.service, true)).kind === "busy"
-      )
+      const readiness = async () => {
+        if (registration.kind === "other-protocol")
+          return otherProtocolReadiness(registration, true);
+        const probe = await readLiveServiceStatus(registration.record);
+        return probe.kind === "running"
+          ? updateReadiness(probe.service, true)
+          : { kind: "busy" as const };
+      };
+      if ((await readiness()).kind === "busy")
         throw new Error(
-          "Fungi is updating… Another Session is busy; the service was left running.",
+          "The Fungi service from before the update is still working. Try again when that work is done. To end the work now, run fungi stop.",
         );
     }
     const outcome = await terminatePrivateLocalService(directory, owner);

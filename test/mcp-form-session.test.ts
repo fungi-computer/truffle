@@ -1,8 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, afterAll } from "vitest";
 import * as Schema from "effect/Schema";
 import {
   ApprovalLedger,
@@ -15,6 +16,12 @@ import { createPrivateLocalTools } from "../src/private-local-runtime-host.js";
 import { createLocalUiAttachment } from "../src/private-local-ui-attachment.js";
 import { localExecRules } from "../src/private-local-exec-rules.js";
 import { mcpFormApprovalContract } from "../src/private-mcp-form-contract.js";
+
+/** The person's home: where their Always-allow rules live. */
+const ruleHome = mkdtempSync(join(tmpdir(), "fungi-rule-home-"));
+afterAll(() => {
+  rmSync(ruleHome, { recursive: true, force: true });
+});
 
 it("rejects omitted and unknown answer decisions at the Session command boundary", () => {
   const decode = Schema.decodeUnknownSync(
@@ -51,7 +58,7 @@ it("the selected Session presents the real record and only a live host-bound UI 
   });
   const order: string[] = [];
   let ruleIntent = false;
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   let actor: ApprovalAnswerer = {
     kind: "human",
     memberId: "fixture-owner",

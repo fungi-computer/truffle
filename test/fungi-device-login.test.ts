@@ -390,7 +390,7 @@ it("device endpoint refusals keep their status and OAuth cause behind plain word
       405,
       "Method not allowed",
       "unexpected_response",
-      "The Hub does not allow device sign-in",
+      "This address doesn't accept sign-in with a code",
     ],
     [
       429,

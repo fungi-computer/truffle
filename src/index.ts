@@ -32,6 +32,11 @@ export {
 export { createPrivateInvocationFilesPort } from "./private-invocation-files.js";
 export { createPrivateInvocationComputer } from "./private-invocation-computer.js";
 export { ensurePrivateLocalGitExclude } from "./private-local-git-exclude.js";
+export {
+  probeLocalSandbox,
+  sandboxFullAccessNotice,
+  savedFullAccessIgnoredNotice,
+} from "./private-local-sandbox.js";
 export { createPrivateWorkerdSandbox } from "./private-workerd-sandbox.js";
 export {
   signInFungiAccount,
@@ -51,6 +56,7 @@ export {
 } from "./private-fungi-account.js";
 export {
   fungiAccountCommandHelp,
+  fungiCreditSentence,
   runFungiAccountCommand,
   type FungiAccountCommand,
 } from "./fungi-account-command.js";

@@ -64,6 +64,79 @@ function deviceKey() {
   };
 }
 
+/** Why the Hub will not move an enrolled machine to the saved sign-in. */
+export class MachineRebindRefused extends Error {
+  override readonly name = "MachineRebindRefused";
+  constructor(readonly reason: "another_member" | "no_access" | "removed") {
+    super(`Hub refused to move this machine to the new sign-in: ${reason}`);
+  }
+}
+
+const rebindRefusalSchema = z.looseObject({
+  error: z.enum(["request_conflict", "device_revoked"]),
+});
+
+/** The Hub knows a device by this exact body; a replay must repeat it. */
+const joinBody = (record: LocalMachineEnrollment) =>
+  JSON.stringify({
+    requestId: record.requestId,
+    machineLabel: record.machineLabel,
+    publicKey: record.publicKey,
+    // Local directory selectors and database paths remain private.
+    agents: record.agents.map(({ name }) => ({ name })),
+  });
+
+/**
+ * Replay an acknowledged OAuth enrollment with the current sign-in, so the Hub
+ * moves the same device to it. Nothing saved on this machine changes. The Hub
+ * refuses another person, a removed member and a revoked machine.
+ */
+export async function rebindPrivateLocalMesh(
+  record: Extract<LocalMachineEnrollment, { state: "enrolled" }>,
+  options: {
+    origin: string;
+    configRoot: PrivateLocalConfigRoot;
+    credentialPath: string;
+    /** Ends this request only, never a token refresh the Hub may have served. */
+    signal?: AbortSignal | undefined;
+  },
+): Promise<void> {
+  const { origin, credentialPath, configRoot } = options;
+  const response = await fungiAccountFetch(origin, {
+    credentialPath,
+    configRoot,
+  })(
+    new URL(
+      `/api/teams/${encodeURIComponent(record.scopeId)}/local/mesh/join`,
+      origin,
+    ),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      redirect: "error",
+      body: joinBody(record),
+      signal: options.signal ?? null,
+    },
+  );
+  if (response.status === 409) {
+    const { error } = rebindRefusalSchema.parse(
+      JSON.parse(
+        await readBoundedResponse(response, 64 * 1024, "Machine enrollment"),
+      ),
+    );
+    throw new MachineRebindRefused(
+      error === "device_revoked" ? "removed" : "another_member",
+    );
+  }
+  await response.body?.cancel();
+  if (response.status === 403 || response.status === 404)
+    throw new MachineRebindRefused("no_access");
+  if (!response.ok)
+    throw new Error(
+      `Hub could not move this machine to the new sign-in (HTTP ${String(response.status)})`,
+    );
+}
+
 /**
  * Persist the device pin before authenticated enrollment I/O. This is enrollment
  * only: it does not report a socket, command Accepted or connected mesh.
@@ -177,13 +250,7 @@ export async function enrollPrivateLocalMesh(
     method: "POST",
     headers,
     redirect: "error",
-    body: JSON.stringify({
-      requestId: record.requestId,
-      machineLabel: record.machineLabel,
-      publicKey: record.publicKey,
-      // Local directory selectors and database paths remain private.
-      agents: record.agents.map(({ name }) => ({ name })),
-    }),
+    body: joinBody(record),
   };
   if (options.signal !== undefined) init.signal = options.signal;
   let response: Response;

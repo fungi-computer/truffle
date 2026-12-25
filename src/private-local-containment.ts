@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, openSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { userInfo } from "node:os";
 import {
   LocalBwrapUnavailable,
@@ -26,6 +32,8 @@ import type { LocalPermissionMode } from "./private-local-permission-mode.js";
 export const sandboxUnavailableReasonSchema = z.strictObject({
   kind: z.enum(["unsupported", "install", "folder", "startup-refused"]),
   message: z.string(),
+  /** The cause and its fix without Spore's own flags, for other hosts to show. */
+  diagnosis: z.string().optional(),
 });
 
 export type SandboxUnavailableReason = z.output<
@@ -110,6 +118,72 @@ export function sandboxUnavailableReason(
     kind: "startup-refused",
     message:
       cause instanceof Error ? cause.message : "Sandbox preparation failed.",
+    // Unrecognised exception text stays on this side of the Computer's pipe.
+    diagnosis: "The sandbox could not be prepared.",
+  };
+}
+
+/** bwrap's own words when the kernel or container refuses its namespaces. */
+const namespaceRefusal =
+  /^bwrap: .*(?:uid map|gid map|new namespace|namespace failed|RTM_NEWADDR|mount proc on|make \/ slave)/imu;
+
+/** The two host facts that decide which namespace fix is true here. */
+export type LinuxSandboxHost = Readonly<{
+  appArmorRestrictsNamespaces: boolean;
+  docker: boolean;
+}>;
+
+function linuxSandboxHost(): LinuxSandboxHost {
+  const sysctl = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+  return {
+    appArmorRestrictsNamespaces:
+      existsSync(sysctl) && readFileSync(sysctl, "utf8").trim() === "1",
+    docker: existsSync("/.dockerenv"),
+  };
+}
+
+/** Only fixes for causes this host actually shows; none is a guess. */
+function namespaceFixes(host: LinuxSandboxHost): readonly string[] {
+  const fixes: string[] = [];
+  if (host.appArmorRestrictsNamespaces)
+    fixes.push(
+      `AppArmor restricts unprivileged user namespaces here: run \`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\`${host.docker ? " on the Docker host" : ""}; this lifts the limit for every program on this machine until you restart it.`,
+    );
+  if (host.docker)
+    fixes.push(
+      "Docker is refusing user namespaces: start the container with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined`; this turns off most of Docker's protection for this container.",
+    );
+  return fixes;
+}
+
+function startupRefusal(
+  mode: Exclude<LocalPermissionMode, "full-access">,
+  platform: "linux" | "darwin",
+  stderr: string,
+  detail: string,
+  host: () => LinuxSandboxHost,
+): SandboxUnavailableReason {
+  const name = mode === "workspace" ? "Workspace" : "Read-only";
+  const kind = "startup-refused";
+  if (platform === "darwin")
+    return {
+      kind,
+      diagnosis: `The Seatbelt profile probe failed: ${detail}`,
+      message: `${name} on this Mac needs a working sandbox-exec profile probe; use --yolo or check the failed Seatbelt profile probe. ${detail}`,
+    };
+  const fixes = namespaceRefusal.test(stderr) ? namespaceFixes(host()) : [];
+  if (fixes.length > 0) {
+    const diagnosis = `${fixes.join(" ")} ${detail}`;
+    return {
+      kind,
+      diagnosis,
+      message: `${name} on this Linux host cannot start its sandbox; fix the cause or use --yolo. ${diagnosis}`,
+    };
+  }
+  return {
+    kind,
+    diagnosis: `The sandbox's startup check failed: ${detail}`,
+    message: `${name} on this Linux host needs a working bwrap installation; use --yolo or fix the sandbox installation. ${detail}`,
   };
 }
 
@@ -136,6 +210,8 @@ export function establishLocalSandbox(
     signal: string | null;
     error?: Error;
   }>,
+  /** Read only after a refused probe; tests supply the two facts. */
+  host: () => LinuxSandboxHost = linuxSandboxHost,
 ): SandboxAdmission {
   try {
     sandboxPolicy(input.project, input.folder);
@@ -156,6 +232,7 @@ export function establishLocalSandbox(
       reason: {
         kind: "unsupported",
         message: `${input.mode === "workspace" ? "Workspace" : "Read-only"} on ${platform} needs a supported OS sandbox; use --yolo or run on macOS/Linux.`,
+        diagnosis: `The sandbox runs on macOS and Linux, not ${platform}.`,
       },
     };
 
@@ -270,17 +347,14 @@ export function establishLocalSandbox(
     if (result.status !== 0) {
       sandbox.close();
       const stderr = result.error === undefined ? result.stderr.trim() : "";
+      const detail =
+        result.error?.message ??
+        (stderr.length > 0
+          ? stderr
+          : `Sandbox startup exited ${String(result.status)} (${String(result.signal)}).`);
       return {
         state: "unavailable",
-        reason: {
-          kind: "startup-refused",
-          message: `${input.mode === "workspace" ? "Workspace" : "Read-only"} on this ${platform === "darwin" ? "Mac" : "Linux host"} needs a working ${platform === "darwin" ? "sandbox-exec profile probe" : "bwrap installation"}; use --yolo or ${platform === "darwin" ? "check the failed Seatbelt profile probe" : "fix the sandbox installation"}. ${
-            result.error?.message ??
-            (stderr.length > 0
-              ? stderr
-              : `Sandbox startup exited ${String(result.status)} (${String(result.signal)}).`)
-          }`,
-        },
+        reason: startupRefusal(input.mode, platform, stderr, detail, host),
       };
     }
     return { state: "ready", sandbox };

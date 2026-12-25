@@ -10,6 +10,7 @@ import { basename, join } from "node:path";
 import { correlationKey, defineIdFamily } from "@fungi.computer/cairn";
 import { z } from "zod";
 import type { ParseEntry } from "shell-quote";
+import { localProjectGrantsDirectory } from "./private-local-project-grants.js";
 
 function fungiWord(word: ParseEntry | undefined): boolean {
   const parsed = z.string().safeParse(word);
@@ -402,18 +403,15 @@ function safeGitCommand(
   return true;
 }
 
-function projectFile(project: string) {
-  const directory = join(project, ".fungi");
-  const marker = lstatSync(directory, { throwIfNoEntry: false });
-  if (marker !== undefined && !marker.isDirectory())
-    throw new Error("Project .fungi must be a real directory");
+function grantsFile(home: string, project: string) {
+  const directory = localProjectGrantsDirectory(home, project);
   return { directory, file: join(directory, "exec-rules.json") };
 }
 
-function readProject(project: string) {
-  const file = join(project, ".fungi", "exec-rules.json");
+function readProject(home: string, project: string) {
+  const { file } = grantsFile(home, project);
   try {
-    return readProjectFile(project);
+    return readRulesFile(file);
   } catch (cause) {
     throw new Error(
       `Invalid ${file}; delete it and reapprove Always-allow rules`,
@@ -422,8 +420,7 @@ function readProject(project: string) {
   }
 }
 
-function readProjectFile(project: string) {
-  const { file } = projectFile(project);
+function readRulesFile(file: string) {
   const entry = lstatSync(file, { throwIfNoEntry: false });
   if (entry === undefined) return { version: 2, rules: [] } as const;
   if (!entry.isFile() || entry.nlink !== 1)
@@ -437,8 +434,8 @@ function readProjectFile(project: string) {
 }
 
 /** Fail closed on contention instead of overwriting another process's grant. */
-function lockedUpdate(project: string, update: () => void) {
-  const { directory } = projectFile(project);
+function lockedUpdate(home: string, project: string, update: () => void) {
+  const { directory } = grantsFile(home, project);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = join(directory, "exec-rules.lock");
   mkdirSync(lock, { mode: 0o700 });
@@ -450,32 +447,41 @@ function lockedUpdate(project: string, update: () => void) {
 }
 
 function writeProject(
+  home: string,
   project: string,
   rules: readonly z.infer<typeof projectRuleSchema>[],
 ) {
   const content = projectRulesSchema.parse({ version: 2, rules });
-  const { directory, file } = projectFile(project);
+  const { directory, file } = grantsFile(home, project);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const temp = join(directory, "exec-rules-" + correlationKey() + ".tmp");
   writeFileSync(temp, JSON.stringify(content), { flag: "wx", mode: 0o600 });
   renameSync(temp, file);
 }
 
-/** One host-owned project file; every Agent in the project sees the same rules. */
-export function localExecRules(project: string) {
-  const list = () => readProject(project).rules.map((rule) => rule.prefix);
+/**
+ * One project's Always-allow rules, kept in the person's home; every Agent in
+ * the project sees the same ones. A rules file inside the project folder is
+ * never read: it could have arrived with someone else's repository.
+ */
+export function localExecRules(project: string, home: string) {
+  const list = () =>
+    readProject(home, project).rules.map((rule) => rule.prefix);
   const add = (prefix: readonly string[]) => {
     const parsed = prefixSchema.parse(prefix);
     if (!validPrefix(parsed)) throw new Error("Unsafe Always-allow prefix");
     let ruleId: z.infer<typeof projectRuleSchema>["id"] | undefined;
-    lockedUpdate(project, () => {
-      const existing = readProject(project).rules;
+    lockedUpdate(home, project, () => {
+      const existing = readProject(home, project).rules;
       ruleId = existing.find(
         (rule) => JSON.stringify(rule.prefix) === JSON.stringify(parsed),
       )?.id;
       if (ruleId === undefined) {
         ruleId = projectRuleIds.rule.generate();
-        writeProject(project, [...existing, { id: ruleId, prefix: parsed }]);
+        writeProject(home, project, [
+          ...existing,
+          { id: ruleId, prefix: parsed },
+        ]);
       }
     });
     if (ruleId === undefined) throw new Error("Exec rule was not persisted");
@@ -483,10 +489,11 @@ export function localExecRules(project: string) {
   };
   const remove = (prefix: readonly string[]) => {
     const parsed = prefixSchema.parse(prefix);
-    lockedUpdate(project, () => {
+    lockedUpdate(home, project, () => {
       writeProject(
+        home,
         project,
-        readProject(project).rules.filter(
+        readProject(home, project).rules.filter(
           (rule) => JSON.stringify(rule.prefix) !== JSON.stringify(parsed),
         ),
       );
@@ -503,7 +510,7 @@ export function localExecRules(project: string) {
       return undefined;
     if (argv[0] === "git" && !safeGitCommand(argv, configuredRemotes))
       return undefined;
-    const matched = readProject(project).rules.find((rule) =>
+    const matched = readProject(home, project).rules.find((rule) =>
       rule.prefix.every((part, index) => argv[index] === part),
     );
     // The stored Cairn id identifies the rule without exposing its prefix.
@@ -519,10 +526,11 @@ export function localExecRules(project: string) {
 /** Human CLI management only; no model-facing capability exposes this writer. */
 export function manageLocalExecRules(
   project: string,
+  home: string,
   action: "list" | "remove",
   prefix?: readonly string[],
 ): readonly (readonly string[])[] {
-  const rules = localExecRules(project);
+  const rules = localExecRules(project, home);
   if (action === "remove") {
     if (prefix === undefined) throw new Error("A prefix is required");
     rules.remove(prefix);

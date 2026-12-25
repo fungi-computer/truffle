@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import assert from "node:assert/strict";
 import { serve, type ServerWebSocket } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -24,6 +24,7 @@ import {
   signOutOwnedFungiAccount,
 } from "../src/private-fungi-account.js";
 import { createLocalMeshLinks } from "../src/private-local-mesh-links.js";
+import { readMachineSignInNotice } from "../src/private-local-mesh-sign-in.js";
 
 async function until(check: () => boolean) {
   const deadline = Date.now() + 3000;
@@ -46,6 +47,8 @@ function controlledWaits() {
       };
       signal.addEventListener("abort", finish, { once: true });
       waits.push({ ms, advance: finish });
+      // A link closed while its socket was open asks to wait afterwards.
+      if (signal.aborted) finish();
       return gate.promise;
     },
   };
@@ -834,5 +837,372 @@ test("switching the signed-in issuer never dials one issuer with another issuer'
     await a.server.stop(true);
     await b.server.stop(true);
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+const day = 24 * 60 * 60_000;
+const halfDay = 12 * 60 * 60_000;
+
+/**
+ * The Hub's sign-in rules an enrolled machine lives under: a refresh rotates a
+ * 30-day token, the retention sweep deletes a login with no live token, and a
+ * device dials only while the login it is bound to still exists.
+ */
+async function retainingHub(deviceId: string, teamId: string) {
+  type Login = {
+    refresh: string;
+    access: string;
+    refreshEnds: number;
+    accessEnds: number;
+  };
+  const logins = new Map<string, Login>();
+  let serial = 0;
+  let bound = "";
+  /** Logins the Hub attributes to someone other than the enrolling member. */
+  const others = new Map<string, number>();
+  let sockets = 0;
+  const open = new Set<ServerWebSocket>();
+  let held: { asked: () => void; answer: Promise<void> } | undefined;
+  const issue = (id: string) => {
+    serial += 1;
+    const login = {
+      refresh: `refresh-${id}-${String(serial)}`,
+      access: `access-${id}-${String(serial)}`,
+      refreshEnds: Date.now() + 30 * day,
+      accessEnds: Date.now() + 15 * 60_000,
+    };
+    logins.set(id, login);
+    return login;
+  };
+  const server = serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (request, server) => {
+      const { pathname, origin } = new URL(request.url);
+      if (pathname.startsWith("/.well-known/oauth-protected-resource"))
+        return Response.json({
+          resource: `${origin}/api/teams`,
+          authorization_servers: [`${origin}/api/auth`],
+        });
+      if (pathname.startsWith("/.well-known/"))
+        return Response.json({
+          issuer: `${origin}/api/auth`,
+          authorization_endpoint: `${origin}/api/auth/oauth2/authorize`,
+          token_endpoint: `${origin}/api/auth/oauth2/token`,
+          response_types_supported: ["code"],
+          code_challenge_methods_supported: ["S256"],
+        });
+      if (pathname === "/api/auth/oauth2/token") {
+        held?.asked();
+        await held?.answer;
+        const offered = new URLSearchParams(await request.text()).get(
+          "refresh_token",
+        );
+        const found = [...logins].find(
+          ([, login]) =>
+            login.refresh === offered && login.refreshEnds > Date.now(),
+        );
+        if (found === undefined)
+          return Response.json({ error: "invalid_grant" }, { status: 400 });
+        const next = issue(found[0]);
+        return Response.json({
+          access_token: next.access,
+          refresh_token: next.refresh,
+          token_type: "Bearer",
+          expires_in: 900,
+        });
+      }
+      if (pathname.endsWith("/local/mesh/join")) {
+        const bearer = request.headers.get("Authorization");
+        const found = [...logins].find(
+          ([, login]) =>
+            bearer === `Bearer ${login.access}` &&
+            login.accessEnds > Date.now(),
+        );
+        if (found === undefined) return new Response(null, { status: 401 });
+        const refused = others.get(found[0]);
+        if (refused === 0) return await new Promise<Response>(() => undefined);
+        if (refused === 409)
+          return Response.json({ error: "request_conflict" }, { status: 409 });
+        if (refused !== undefined)
+          return new Response(null, { status: refused });
+        bound = found[0];
+        return Response.json({ kind: "joined", deviceId, agents: [] });
+      }
+      if (pathname === "/api/v1/teams")
+        return Response.json({
+          kind: "accepted",
+          items: [
+            {
+              teamId,
+              handle: "crew",
+              name: "Crew",
+              creatorUserId: "owner",
+              creatorEmail: "owner@example.test",
+              status: "active",
+              createdAt: 0,
+            },
+          ],
+          nextCursor: null,
+        });
+      if (!logins.has(bound))
+        return new Response(null, {
+          status: 403,
+          headers: { "x-fungi-machine-link-action": "login_not_current" },
+        });
+      if (server.upgrade(request, { data: undefined })) return;
+      return new Response(null, { status: 426 });
+    },
+    websocket: {
+      open: (socket) => {
+        sockets += 1;
+        open.add(socket);
+      },
+      close: (socket) => {
+        open.delete(socket);
+      },
+      message: () => undefined,
+    },
+  });
+  const root = await mkdtemp(join(tmpdir(), "local-mesh-sign-in-"));
+  const path = join(root, "credentials.json");
+  const origin = server.url.origin;
+  const signIn = async (id: string) => {
+    const login = issue(id);
+    await createPrivateCredentialStore(path).modify("fungi", () =>
+      Promise.resolve({
+        type: "oauth" as const,
+        issuer: origin,
+        clientId: "fungi-device",
+        access: login.access,
+        refresh: login.refresh,
+        expires: login.accessEnds,
+      }),
+    );
+  };
+  await signIn("first");
+  bound = "first";
+  const keys = await crypto.subtle.generateKey("Ed25519", true, [
+    "sign",
+    "verify",
+  ]);
+  if (!("privateKey" in keys)) throw new Error("Expected a device key pair");
+  const encode = (bytes: ArrayBuffer) =>
+    btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const enrollment = {
+    state: "enrolled" as const,
+    requestId: "stays",
+    target: { kind: "oauth" as const, teamId },
+    scopeId: teamId,
+    deviceId,
+    publicKey: encode(await crypto.subtle.exportKey("raw", keys.publicKey)),
+    privateKey: encode(await crypto.subtle.exportKey("pkcs8", keys.privateKey)),
+    invocationRoot: root,
+    machineLabel: "Stays",
+    agents: [],
+    bindings: [],
+  };
+  await createLocalMachineEnrollmentAccount(path).update(
+    { kind: "oauth", origin },
+    () => [enrollment],
+  );
+  return {
+    path,
+    pin: { ...enrollment, authority: { kind: "oauth" as const, origin } },
+    signIn,
+    bound: () => bound,
+    /** Token requests from now on wait for `answer`. */
+    holdTokens: () => {
+      const asked = Promise.withResolvers<undefined>();
+      const answer = Promise.withResolvers<undefined>();
+      held = {
+        asked: () => {
+          asked.resolve(undefined);
+        },
+        answer: answer.promise,
+      };
+      return {
+        asked: asked.promise,
+        answer: () => {
+          answer.resolve(undefined);
+        },
+      };
+    },
+    someoneElse: (id: string, status: number) => {
+      others.set(id, status);
+    },
+    alive: (id: string) => logins.has(id),
+    connected: () => open.size > 0,
+    sockets: () => sockets,
+    /** `collectExpiredAuth`: a login with no live token is deleted. */
+    sweep: () => {
+      for (const [id, login] of logins)
+        if (login.refreshEnds < Date.now() && login.accessEnds < Date.now()) {
+          logins.delete(id);
+          if (id === bound) for (const socket of open) socket.close(1008);
+        }
+    },
+    close: async () => {
+      await server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a connected machine keeps its sign-in through 31 days of the retention sweep", async () => {
+  const start = Date.parse("2026-12-25T12:00:00Z");
+  setSystemTime(new Date(start));
+  const hub = await retainingHub("device", "team");
+  const { waits, wait } = controlledWaits();
+  const links = createLocalMeshLinks(
+    { credentialPath: hub.path, receive: () => Promise.resolve("refused") },
+    { random: () => 0, wait },
+  );
+  const renewals = () => waits.filter(({ ms }) => ms === halfDay);
+  try {
+    await links.refresh();
+    await until(() => hub.connected());
+    for (let halves = 1; halves <= 62; halves += 1) {
+      setSystemTime(new Date(start + halves * halfDay));
+      const pending = renewals().at(-1);
+      if (pending !== undefined) {
+        const count = renewals().length;
+        pending.advance();
+        await until(() => renewals().length > count);
+      }
+      hub.sweep();
+    }
+    expect(hub.alive("first")).toBe(true);
+    expect(hub.connected()).toBe(true);
+    expect(hub.sockets()).toBe(1);
+  } finally {
+    setSystemTime();
+    await links.close();
+    await hub.close();
+  }
+});
+
+test("an ended sign-in is named once, and the next fungi login takes the device back", async () => {
+  const start = Date.parse("2026-12-25T12:00:00Z");
+  setSystemTime(new Date(start));
+  const hub = await retainingHub("device", "team");
+  const messages: string[] = [];
+  const originalError = console.error;
+  console.error = (message: string) => {
+    messages.push(message);
+  };
+  const { waits, wait } = controlledWaits();
+  const links = createLocalMeshLinks(
+    { credentialPath: hub.path, receive: () => Promise.resolve("refused") },
+    { random: () => 0, wait },
+  );
+  /** Release the redial backoff, never the renewal timer. */
+  const redialUntil = async (check: () => boolean) => {
+    const deadline = performance.now() + 3000;
+    while (!check()) {
+      if (performance.now() >= deadline) throw new Error("Redial timed out");
+      for (const gate of waits.splice(0)) if (gate.ms < halfDay) gate.advance();
+      await delay(10);
+    }
+  };
+  try {
+    await links.refresh();
+    await until(() => hub.connected());
+    // Asleep past the refresh token's 30 days: no renewal ran.
+    setSystemTime(new Date(start + 40 * day));
+    hub.sweep();
+    await redialUntil(() => messages.length > 0);
+    const sentence =
+      "This computer's sign-in ended on 2027-01-24. Run fungi login.";
+    expect(messages).toEqual([sentence]);
+    expect(await readMachineSignInNotice({ credentialPath: hub.path })).toBe(
+      sentence,
+    );
+    expect(hub.connected()).toBe(false);
+
+    await hub.signIn("second");
+    await redialUntil(() => hub.connected());
+    expect(hub.bound()).toBe("second");
+    expect(messages).toEqual([sentence]);
+    expect(
+      await readMachineSignInNotice({ credentialPath: hub.path }),
+    ).toBeUndefined();
+  } finally {
+    console.error = originalError;
+    setSystemTime();
+    await links.close();
+    await hub.close();
+  }
+});
+
+test.each([
+  [
+    409,
+    "This computer is linked to another member of Crew. Ask them to run fungi login on it, or run fungi logout to remove their link.",
+  ],
+  [
+    403,
+    "This computer is linked to a Team this sign-in cannot use. Run fungi login as the member who linked it, or run fungi logout to remove the link.",
+  ],
+])(
+  "someone else signing in (HTTP %i) is told whose link this is",
+  async (status, sentence) => {
+    const hub = await retainingHub("device", "team");
+    try {
+      // The member's own sign-in raises nothing.
+      expect(
+        await readMachineSignInNotice({ credentialPath: hub.path }),
+      ).toBeUndefined();
+      hub.someoneElse("theirs", status);
+      await hub.signIn("theirs");
+      expect(await readMachineSignInNotice({ credentialPath: hub.path })).toBe(
+        sentence,
+      );
+      expect(hub.bound()).toBe("first");
+    } finally {
+      await hub.close();
+    }
+  },
+);
+
+test("an aborted sign-in check does not wait for a hung Hub", async () => {
+  const hub = await retainingHub("device", "team");
+  try {
+    hub.someoneElse("first", 0);
+    expect(
+      await readMachineSignInNotice({
+        credentialPath: hub.path,
+        signal: AbortSignal.timeout(200),
+      }),
+    ).toBeUndefined();
+  } finally {
+    await hub.close();
+  }
+});
+
+test("stopping does not wait for a sign-in renewal, which still saves its token", async () => {
+  const hub = await retainingHub("device", "team");
+  const tokens = hub.holdTokens();
+  const credentials = createPrivateCredentialStore(hub.path);
+  const links = createLocalMeshLinks(
+    { credentialPath: hub.path, receive: () => Promise.resolve("refused") },
+    { random: () => 0, wait: controlledWaits().wait },
+  );
+  try {
+    // An hour on, the access token has lapsed and renewing rotates the login.
+    setSystemTime(new Date(Date.now() + 60 * 60_000));
+    await links.refresh();
+    await tokens.asked;
+    await links.close();
+    tokens.answer();
+    await links.signedIn();
+    expect(await credentials.read("fungi")).toMatchObject({
+      refresh: "refresh-first-2",
+    });
+  } finally {
+    tokens.answer();
+    setSystemTime();
+    await links.close();
+    await hub.close();
   }
 });

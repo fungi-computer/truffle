@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { execFile as execFileCallback } from "node:child_process";
 import {
   mkdtemp,
@@ -10,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, afterAll } from "vitest";
 import { z } from "zod";
 import {
   localExecRules,
@@ -29,6 +30,13 @@ import {
   protectedGitRemoteNames,
   sandboxPolicy,
 } from "../src/private-local-sandbox-policy.js";
+import { localProjectGrantsDirectory } from "../src/private-local-project-grants.js";
+
+/** The person's home: where their Always-allow rules live. */
+const ruleHome = mkdtempSync(join(tmpdir(), "fungi-rule-home-"));
+afterAll(() => {
+  rmSync(ruleHome, { recursive: true, force: true });
+});
 
 const execFile = promisify(execFileCallback);
 const cleanups: (() => Promise<void>)[] = [];
@@ -76,7 +84,7 @@ it.runIf(process.platform === "linux")(
     if (git === undefined) throw new Error("Protected repository not found");
     const names = protectedGitRemoteNames(root, git.common, "/usr/bin:/bin");
     expect(names).toEqual(new Set(["origin"]));
-    const rules = localExecRules(root);
+    const rules = localExecRules(root, ruleHome);
     rules.add(["git", "push"]);
     expect(rules.matches(["git", "push", "origin", "main"], names)).toBe(true);
     expect(rules.matches(["git", "push", "attacker", "main"], names)).toBe(
@@ -103,14 +111,14 @@ it.each(["config", "init", "rebase"])(
     expect(rulePrefix(["git", subcommand])).toBeUndefined();
     const root = join(tmpdir(), "nonexistent-rule-test");
     expect(() => {
-      localExecRules(root).add(["git", subcommand]);
+      localExecRules(root, ruleHome).add(["git", subcommand]);
     }).toThrow("Unsafe Always-allow prefix");
   },
 );
 it("an Agent-written ./git binary cannot inherit a Git grant", async () => {
   const root = await mkdtemp(join(tmpdir(), "fungi-rule-relative-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["git", "status"]);
   expect(rulePrefix(["./git", "status"])).toBeUndefined();
   expect(rules.matches(["./git", "status"])).toBe(false);
@@ -137,14 +145,14 @@ it.each([
   const root = await mkdtemp(join(tmpdir(), "fungi-rule-options-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const [subcommand] = args;
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["git", subcommand]);
   expect(rules.matches(["git", ...args])).toBe(false);
 });
 it("a Git remote may be a named remote or a URL with a scheme", async () => {
   const root = await mkdtemp(join(tmpdir(), "fungi-rule-remotes-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["git", "push"]);
   expect(
     rules.matches(["git", "push", "-u", "origin", "main"], new Set(["origin"])),
@@ -162,7 +170,7 @@ it("narrow git grants cannot be widened by options, aliases or arbitrary git com
   cleanups.push(async () => {
     await rm(root, { recursive: true, force: true });
   });
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["git", "push"]);
   for (const argv of [
     ["git", "-c", "core.sshCommand=sh -c id", "push"],
@@ -195,7 +203,7 @@ it("one project store shares non-Git grants across Agents without creating a SQL
   cleanups.push(async () => {
     await rm(root, { recursive: true, force: true });
   });
-  localExecRules(root).add(["pnpm", "install"]);
+  localExecRules(root, ruleHome).add(["pnpm", "install"]);
   const stored = z
     .strictObject({
       version: z.literal(2),
@@ -208,18 +216,23 @@ it("one project store shares non-Git grants across Agents without creating a SQL
     })
     .parse(
       JSON.parse(
-        await readFile(join(root, ".fungi", "exec-rules.json"), "utf8"),
+        await readFile(
+          join(localProjectGrantsDirectory(ruleHome, root), "exec-rules.json"),
+          "utf8",
+        ),
       ),
     );
   expect(stored.rules).toHaveLength(1);
-  const reader = localExecRules(root);
+  const reader = localExecRules(root, ruleHome);
   expect(reader.match(["pnpm", "install", "--frozen-lockfile"])?.ruleId).toBe(
     stored.rules[0]?.id,
   );
   reader.add(["pnpm", "install"]);
   expect(reader.match(["pnpm", "install"])?.ruleId).toBe(stored.rules[0]?.id);
   expect(reader.matches(["pnpm", "install"])).toBe(true);
-  expect(manageLocalExecRules(root, "list")).toEqual([["pnpm", "install"]]);
+  expect(manageLocalExecRules(root, ruleHome, "list")).toEqual([
+    ["pnpm", "install"],
+  ]);
 });
 
 it("extension installs never offer a persistent prefix", () => {
@@ -232,7 +245,7 @@ it("extension installs never offer a persistent prefix", () => {
 it("a project-directory Fungi grant cannot cover an extension install", async () => {
   const root = await mkdtemp(join(tmpdir(), "fungi-rule-extension-cwd-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["fungi", "-C"]);
   expect(
     rules.match([
@@ -248,7 +261,9 @@ it("a project-directory Fungi grant cannot cover an extension install", async ()
   const install = ["fungi", "-C", root, "extension", "add", "./ext"];
   expect(rules.match(install)).toBeUndefined();
   expect(rulePrefix(install)).toBeUndefined();
-  expect(manageLocalExecRules(root, "list")).toEqual([["fungi", "-C"]]);
+  expect(manageLocalExecRules(root, ruleHome, "list")).toEqual([
+    ["fungi", "-C"],
+  ]);
 });
 
 it("a human's project git prefix applies to a second Agent, not another project; removing it restores the ask", async () => {
@@ -258,9 +273,9 @@ it("a human's project git prefix applies to a second Agent, not another project;
     await rm(a, { recursive: true, force: true });
     await rm(b, { recursive: true, force: true });
   });
-  const rulesA = localExecRules(a);
-  const rulesA2 = localExecRules(a);
-  const rulesB = localExecRules(b);
+  const rulesA = localExecRules(a, ruleHome);
+  const rulesA2 = localExecRules(a, ruleHome);
+  const rulesB = localExecRules(b, ruleHome);
   expect(rulesA.matches(["git", "push", "-u", "origin", "b"])).toBe(false);
   rulesA.add(["git", "push"]);
   expect(
@@ -274,11 +289,17 @@ it("a human's project git prefix applies to a second Agent, not another project;
     rulesA.add(["sh"]);
   }).toThrow();
   expect(
-    await readFile(join(a, ".fungi", "exec-rules.json"), "utf8"),
+    await readFile(
+      join(localProjectGrantsDirectory(ruleHome, a), "exec-rules.json"),
+      "utf8",
+    ),
   ).toContain('"git"');
-  expect(manageLocalExecRules(a, "remove", ["git", "push"])).toEqual([]);
+  expect(manageLocalExecRules(a, ruleHome, "remove", ["git", "push"])).toEqual(
+    [],
+  );
   expect(rulesA2.matches(["git", "commit", "-m", "x"])).toBe(false);
   expect(sandboxPolicy(a, a).readOnly).toContain(join(a, ".fungi"));
+  await mkdir(join(a, ".fungi"));
   expect(() => resolveAgentFolder(a, ".fungi")).toThrow("protected");
 });
 
@@ -287,10 +308,14 @@ it("non-Git project rules are listed and removed without an Agent selection", as
   cleanups.push(async () => {
     await rm(root, { recursive: true, force: true });
   });
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["pnpm", "install"]);
-  expect(manageLocalExecRules(root, "list")).toEqual([["pnpm", "install"]]);
-  expect(manageLocalExecRules(root, "remove", ["pnpm", "install"])).toEqual([]);
+  expect(manageLocalExecRules(root, ruleHome, "list")).toEqual([
+    ["pnpm", "install"],
+  ]);
+  expect(
+    manageLocalExecRules(root, ruleHome, "remove", ["pnpm", "install"]),
+  ).toEqual([]);
   expect(rules.matches(["pnpm", "install"])).toBe(false);
 });
 
@@ -318,7 +343,7 @@ it("a narrow grant runs push and commit without a card; removal asks again", asy
   await writeFile(join(root, "tracked"), "payload");
   await execFile("git", ["-C", root, "add", "tracked"]);
   await mkdir(join(root, ".fungi"), { recursive: true });
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["git", "push"]);
   const git = gitDirectories(root, root, "/usr/bin:/bin");
   if (git === undefined) throw new Error("Protected repository not found");
@@ -419,22 +444,25 @@ it("a narrow grant runs push and commit without a card; removal asks again", asy
 it("an obsolete or broad pre-release rules file fails closed instead of granting Git", async () => {
   const root = await mkdtemp(join(tmpdir(), "fungi-rule-old-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  await mkdir(join(root, ".fungi"));
+  await mkdir(localProjectGrantsDirectory(ruleHome, root), { recursive: true });
   await writeFile(
-    join(root, ".fungi", "exec-rules.json"),
+    join(localProjectGrantsDirectory(ruleHome, root), "exec-rules.json"),
     JSON.stringify({ version: 1, prefixes: [["git"]] }),
   );
-  expect(() => localExecRules(root).matches(["git", "push"])).toThrow(
+  expect(() => localExecRules(root, ruleHome).matches(["git", "push"])).toThrow(
     /exec-rules\.json.*delete it and reapprove/u,
   );
-  expect(() => manageLocalExecRules(root, "list")).toThrow(
+  expect(() => manageLocalExecRules(root, ruleHome, "list")).toThrow(
     /exec-rules\.json.*delete it and reapprove/u,
   );
-  expect(() => manageLocalExecRules(root, "remove", ["git", "push"])).toThrow(
-    /exec-rules\.json.*delete it and reapprove/u,
+  expect(() =>
+    manageLocalExecRules(root, ruleHome, "remove", ["git", "push"]),
+  ).toThrow(/exec-rules\.json.*delete it and reapprove/u);
+  await writeFile(
+    join(localProjectGrantsDirectory(ruleHome, root), "exec-rules.json"),
+    "{bad json",
   );
-  await writeFile(join(root, ".fungi", "exec-rules.json"), "{bad json");
-  expect(() => localExecRules(root).matches(["git", "push"])).toThrow(
+  expect(() => localExecRules(root, ruleHome).matches(["git", "push"])).toThrow(
     /exec-rules\.json.*delete it and reapprove/u,
   );
 });
@@ -442,9 +470,11 @@ it("an obsolete or broad pre-release rules file fails closed instead of granting
 it("a held writer lock refuses a concurrent grant without losing the first", async () => {
   const root = await mkdtemp(join(tmpdir(), "fungi-rule-lock-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const rules = localExecRules(root);
+  const rules = localExecRules(root, ruleHome);
   rules.add(["pnpm", "install"]);
-  await mkdir(join(root, ".fungi", "exec-rules.lock"));
+  await mkdir(
+    join(localProjectGrantsDirectory(ruleHome, root), "exec-rules.lock"),
+  );
   expect(() => {
     rules.add(["pnpm", "test"]);
   }).toThrow();

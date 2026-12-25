@@ -19,6 +19,7 @@ import type { z } from "zod";
 import type { PrivateLocalServiceManager } from "./private-local-service.js";
 
 export { localPopularProviderIds };
+export { readMachineSignInNotice } from "./private-local-mesh-sign-in.js";
 
 /**
  * What an installed extension's `./logins` entry contributes: Pi's own auth

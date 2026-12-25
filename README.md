@@ -106,9 +106,9 @@ the service or erase its Session. The CLI's `fungi stop` sends the service
 SIGTERM, which drains its owners; a service still running 5 s later is
 SIGKILLed, and its `service.json` and owner lock are removed either way. A
 SIGKILL ends only the service process: the shell and exec commands its Agents
-started run detached in their own process groups and can keep running after it
-([client-surfaces-v1-79](../../issues/client-surfaces-v1/79-stop-the-service-process-groups-on-fungi-stop.md)).
-Interrupted turns resume when the service next starts.
+started run detached in their own process groups. `fungi stop` and the next
+service start end the groups a killed service left behind. Interrupted turns
+resume when the service next starts.
 
 The service releases an Agent nothing is using. It counts each request and each
 open Session watch on that Agent, and every mail or control operation that
@@ -136,7 +136,7 @@ service, so use one installed build per service directory (`~/.fungi/service`).
 Every source checkout counts as the same `source` version, so restart the
 service (`fungi stop`) after editing the source.
 
-### Service diagnostics candidate
+### Service diagnostics
 
 `private-local-service-log.ts` owns the service's JSON record contract, native
 file sink and always-on five-minute sampler. It retains all maintained `bun:jsc`
@@ -145,17 +145,13 @@ map omission summary rather than selecting a top-N subset or truncating JSON.
 Counts include uncollected allocations; they are not retained-root evidence.
 Unavailable statistics are explicit, never zero substitutes.
 
-CTO ruling `dc105` selects the runtime's own filesystem primitives, owned by
-this same module. The sink opens append with mode `0600` and verifies the
-descriptor without chmod repair, checks byte counts on every write, and rotates
-using checked native renames. No logger framework, worker, retry loop or second
-store is part of this contract.
+The sink uses the runtime's own filesystem primitives. It opens append with mode
+`0600` and verifies the descriptor without chmod repair, checks byte counts on
+every write, and rotates using checked native renames. No logger framework,
+worker, retry loop or second store is part of this contract.
 
-The candidate policy is one active 1 MiB file plus three 1 MiB backups, not a
-four-backup policy. Disposal must precede the existing owner lease release. No
-inspector, environment debug switch, forced GC or memory-leak fix is implied.
-The separate 4,096-cycle memory experiment did not reproduce the reported
-sustained growth.
+The log keeps one active 1 MiB file plus three 1 MiB backups. The service closes
+it before releasing its owner lease.
 
 ### Stall evidence
 
@@ -250,13 +246,13 @@ service/CLI/doctor proofs load the real consumer closure separately. Short-count
 injection controls the maintained SDK return value; it is not an OS-generated
 short-write claim. Rename-fault tests use an actual filesystem collision.
 
-CTO decision `ee8f5320e0de` selects continued service operation with explicit
-failed diagnostics. The first sink fault latches a bounded code and stable
-first-failure ISO timestamp, stops the sampler and attempts writer disposal
-once. Later requests read that current resource state, not the startup
-connection snapshot. Opening/writing/closing failures are distinct; a failed
-heap read emits `memory-unavailable`, never zero statistics. No retries,
-separate journal or store, environment switch or new runtime owner is added.
+The service keeps running when its diagnostics fail, and says so. The first sink
+fault latches a bounded code and stable first-failure ISO timestamp, stops the
+sampler and attempts writer disposal once. Later requests read that current
+resource state, not the startup connection snapshot. Opening/writing/closing
+failures are distinct; a failed heap read emits `memory-unavailable`, never zero
+statistics. No retries, separate journal or store, environment switch or new
+runtime owner is added.
 
 Protocol 2 requires diagnostics on live `/status` and `/inspect` responses; the
 registration file remains identity-only. The maintained Zod live decoder rejects
@@ -272,14 +268,6 @@ keys, response bodies and exception messages are not written there. OpenAI and
 Anthropic API-key login checks the authenticated models endpoint before saving;
 doctor repeats that bounded check using Pi's effective credential, including
 ambient keys.
-
-The earlier LogTape probe was rejected on native mode and swallowed-rename
-failures; it is not an adoption option. Its old candidate tests are superseded
-by native-fs tests, with the historical probe preserved separately. Dependency
-removal uses the maintained package operation, not hand-edited lock state.
-Focused native tests do not qualify the service/CLI/doctor consumer closure or
-authorize production enablement; those remain subject to the built-dependency
-merge gate.
 
 The service acquires its SQLite owner row and writes its PID and process-start
 identity in the same transaction. `service.json` is only a pointer to that row;
@@ -451,9 +439,7 @@ starts disabled.
   the project. Updating still requires another explicit `add` and activation;
   existing Agents keep their accepted revision and capabilities. Behaviour
   outside the manifest, schemas and hashed config needs an extension version
-  bump, per
-  [Core's identity contract](../../wiki/3-resources/shiitake-v0.0.1/extensions.md).
-  Replacing an active extension can require a service restart.
+  bump. Replacing an active extension can require a service restart.
 - `enableProject(root, id)` turns on the extension's client entry and programs
   for that folder, whichever Agent is selected.
 - `enableAgent(store, id, requester?)` grants one Agent store the capabilities
@@ -536,31 +522,24 @@ The form id, UI attachment and display data cannot grant operation rights. There
 is no second dispatch through MCP `accept`, and no suspended Agent turn. Closing
 or rebinding a UI releases its route, not the durable approval record.
 
-This binding is not a TUI renderer or a second ledger. Production submit/apply
-composition still needs the canonical ledger/producer owner and host-attested
-identity, fence and idempotency facts. The legacy boolean MCP form cannot supply
-those facts and is not connected to this Session decision port.
+This binding is not a TUI renderer or a second ledger. The boolean MCP form is
+not connected to this Session decision port.
 
-**Pending approvals-bundle join:** boorsr owns the canonical ledger/producer
-composition. Local's `observePrivateSqliteOwner(owner, onFailure)` wraps a
-supplied owner without choosing transactions or closing its connection. Local
-selects the actual driver's maintained transaction API: Watchdog's
-`fromNodeSqlite` savepoints for a real Node `DatabaseSync`, and native
-`bun:sqlite` `Database.transaction(...)` for the Bun wrapper. The Node adapter
-is never passed the Bun wrapper; Bun retains native `close(true)` to finalize
-held statements. No savepoint machinery is copied into Local, and the old
-non-nestable `BEGIN` adapter is removed.
+Local's `observePrivateSqliteOwner(owner, onFailure)` wraps a supplied owner
+without choosing transactions or closing its connection. Local selects the
+actual driver's maintained transaction API: Watchdog's `fromNodeSqlite`
+savepoints for a real Node `DatabaseSync`, and native `bun:sqlite`
+`Database.transaction(...)` for the Bun wrapper. The Node adapter is never
+passed the Bun wrapper; Bun retains native `close(true)` to finalize held
+statements.
 
 The same driver laws run through the production opener under Node and Bun:
 nested commit/rollback, native failure classification and cause preservation,
 host-owned connection lifetime, held-statement finalization, and reopen of
 committed data. The canonical submit/get projection tracer also runs against
-both actual Local drivers. Additional approvals-bundle driver tests exercise
-canonical answer/apply, atomic intent rollback and effect replay across reopen
-through unchanged invokeModuleOperation on both drivers. These checks do not
-prove production identity/fences, restart result delivery or producer wiring.
-The form binding and SQLite adapter ride as consumers in boorsr's approvals
-bundle, not as a separate production approval owner.
+both actual Local drivers. Additional driver tests exercise canonical
+answer/apply, atomic intent rollback and effect replay across reopen through
+unchanged invokeModuleOperation on both drivers.
 
 [Fungi account custody](src/private-fungi-account.ts) supplies the same OAuth
 login and locked refresh to MCP and models. `fungi login --provider fungi` opens
@@ -584,9 +563,7 @@ status, never keys, tokens or folder paths. After the next successful
 same-account sign-in, Local retries cleanup with the new session before Team
 selection. Another account or issuer discards pending intents. The journal
 evicts oldest entries above 128 records or 256 KiB with a diagnostic. There is
-no startup prompt; Computers and Connected logins provide manual recovery. See
-the current
-[Computer backend custody](../../wiki/2-areas/computer-execution-backends.md).
+no startup prompt; Computers and Connected logins provide manual recovery.
 
 [The Fungi provider](src/private-fungi-model-provider.ts) uses Pi's maintained
 completion API through the selected Team. It validates the hosted catalog and
@@ -630,7 +607,7 @@ client; open a new client for the new selection.
 
 Use a configured repository checkout with the pinned Node, Bun and pnpm tools.
 Local runs its own host build of the native `apply_patch` engine, which
-[`@fungi.computer/cordyceps`](../../packages/cordyceps/README.md#native-patch-engine)
+[`@fungi.computer/cordyceps`](https://github.com/fungi-computer/cordyceps#native-patch-engine)
 owns; Cordyceps' build prerequisites apply. Run from the repository root:
 
 ```sh
@@ -689,8 +666,7 @@ owners (six concurrently). It asserts completed replies, no unexpected model
 retries, and retained RSS, string, statement and descriptor bounds after each
 round. Its JSON output records the Bun version and warmup/final measurements.
 The external timeout stops the process after ten minutes. This is a short
-retention diagnostic, not proof of day-long stability or an explanation of the
-October 24–25 service stalls.
+retention diagnostic, not proof of day-long stability.
 
 See [`LICENSE`](LICENSE).
 

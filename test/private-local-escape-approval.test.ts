@@ -213,8 +213,8 @@ it("a real Workspace Agent runs a narrow rule without writing a ledger approval"
     "#!/bin/sh\necho rule-stdout\necho rule-stderr >&2\nsleep 0.6\n",
     { mode: 0o755 },
   );
-  localExecRules(project).add(["git", "commit"]);
-  localExecRules(project).add(["git", "status"]);
+  localExecRules(project, home).add(["git", "commit"]);
+  localExecRules(project, home).add(["git", "status"]);
   const nested = join(project, "nested");
   await mkdir(nested);
   await execFile("git", ["init", "-q", nested]);
@@ -331,7 +331,8 @@ it("a real Workspace Agent runs a narrow rule without writing a ledger approval"
         {
           agentId: agent.agent_id,
           executable: "git",
-          ruleId: localExecRules(project).match(["git", "commit"])?.ruleId,
+          ruleId: localExecRules(project, home).match(["git", "commit"])
+            ?.ruleId,
         },
       ]);
     } finally {
@@ -388,7 +389,7 @@ it("a real Workspace Agent runs a narrow rule without writing a ledger approval"
   }
   const late = join(area, "late-project");
   await mkdir(late);
-  localExecRules(late).add(["git", "status"]);
+  localExecRules(late, home).add(["git", "status"]);
   faux.setResponses([
     fauxAssistantMessage(
       fauxToolCall("execute", {

@@ -11,6 +11,7 @@ import {
   type PrivateLocalServiceManager,
 } from "./private-local-service.js";
 import { createPrivateLocalSessionRequestId } from "./private-local-runtime-host.js";
+import { fitLocalImage } from "./local-image-fit.js";
 
 export type LocalAcpStdioOptions = Readonly<{
   serviceDirectory?: string;
@@ -173,6 +174,11 @@ export function createPrivateLocalAcpAgent(options: LocalAcpStdioOptions = {}) {
       args: ["login"],
     },
     name: options.name ?? "Local Shiitake",
+    // The shrink Local's own file reads use.
+    shrinkImage: async (bytes, signal) => {
+      const fitted = await fitLocalImage("in this message", bytes, signal);
+      return { ...fitted, mimeType: "image/jpeg" };
+    },
   });
 }
 

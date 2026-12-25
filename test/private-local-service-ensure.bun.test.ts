@@ -354,12 +354,63 @@ describe("every client start ensures a service of its own build", () => {
     expect(other.registration.kind).toBe("other-protocol");
     await assert.rejects(
       createPrivateLocalServiceManager({ directory }).start(),
-      /service was updated/u,
+      /run fungi stop/u,
     );
     expect(other.child.exitCode).toBeNull();
     expect((await readServiceRegistration(directory))?.kind).toBe(
       "other-protocol",
     );
+  });
+
+  it("replaces an idle service of the previous protocol, by update or by start", async () => {
+    // The real service, registered as the release before a protocol change.
+    const old = await startOtherService(sourceService, {
+      FUNGI_BUNDLED_BUILD_ID: olderBuild,
+    });
+    const path = join(directory, "service.json");
+    await writeFile(
+      path,
+      JSON.stringify({
+        ...z.looseObject({}).parse(JSON.parse(await readFile(path, "utf8"))),
+        protocol: privateLocalServiceProtocol - 1,
+      }),
+    );
+    const client = createPrivateLocalServiceManager({ directory });
+    expect(await client.prepareUpdate()).toEqual({ kind: "idle" });
+    expect(old.child.exitCode).toBeNull();
+    const started = await client.start();
+    expect(started).toMatchObject({
+      protocol: privateLocalServiceProtocol,
+      version: clientVersion,
+    });
+    expect(started.pid).not.toBe(old.child.pid);
+    await old.child.exited;
+    expect(old.child.signalCode).toBeNull();
+  });
+
+  it("leaves a working service of another protocol alone and says how to go on", async () => {
+    const other = await startOtherService(otherProtocolService, {
+      OTHER_PROTOCOL_ANSWER: "busy",
+    });
+    const client = createPrivateLocalServiceManager({ directory });
+    expect(await client.prepareUpdate()).toEqual({ kind: "busy" });
+    await assert.rejects(client.start(), /still working.*run fungi stop/u);
+    expect(other.child.exitCode).toBeNull();
+    expect(await readServiceRegistration(directory)).toEqual(
+      other.registration,
+    );
+  });
+
+  it("names fungi stop for a service that does not know the update question", async () => {
+    const other = await startOtherService(otherProtocolService, {
+      OTHER_PROTOCOL_ANSWER: "missing",
+    });
+    const client = createPrivateLocalServiceManager({ directory });
+    for (const attempt of [() => client.prepareUpdate(), () => client.start()])
+      await assert.rejects(attempt(), /run fungi stop/u);
+    // Reading the status asks nothing, so it cannot claim there was no answer.
+    await assert.rejects(client.status(), /Run fungi to update it/u);
+    expect(other.child.exitCode).toBeNull();
   });
 });
 

@@ -1,3 +1,4 @@
+import { computerMadeRoomCloseCode } from "@fungi.computer/agar/computer-contracts";
 import {
   extractWWWAuthenticateParams,
   type FetchLike,
@@ -50,7 +51,7 @@ export type SshSocket = Readonly<{
   close: (code: number, reason: string) => void;
   onOpen: (listener: () => void) => void;
   onMessage: (listener: (data: Uint8Array) => void) => void;
-  onClose: (listener: () => void) => void;
+  onClose: (listener: (code: number, reason: string) => void) => void;
   onError: (listener: () => void) => void;
 }>;
 export type SshSocketFactory = (
@@ -83,8 +84,8 @@ const defaultSocket: SshSocketFactory = (url, headers) => {
       });
     },
     onClose: (listener) => {
-      socket.addEventListener("close", () => {
-        listener();
+      socket.addEventListener("close", (event) => {
+        listener(event.code, event.reason);
       });
     },
     onError: (listener) => {
@@ -262,13 +263,15 @@ export async function pipePrivateComputerSsh(
     socket.onMessage((data) => {
       streams.output.write(data);
     });
-    socket.onClose(() => {
+    socket.onClose((code, reason) => {
       options.signal?.removeEventListener("abort", stop);
       // Stop reading: a live stdin listener would keep the process running.
       streams.input.off("data", forward);
       streams.input.off("end", stop);
       streams.input.pause();
-      if (opened) resolve();
+      // The Hub says why it ended the session; ssh shows this on stderr.
+      if (code === computerMadeRoomCloseCode) reject(new Error(reason));
+      else if (opened) resolve();
       // A refused handshake reports an error first; its probe has the cause.
       else if (!probing)
         reject(

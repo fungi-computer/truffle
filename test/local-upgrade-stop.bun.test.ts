@@ -72,7 +72,7 @@ it("refuses an unprobeable live lease until the operator explicitly stops it", a
       installedClientBuildId: () =>
         Promise.resolve(privateLocalServiceVersion()),
     }),
-    /Restart this window/u,
+    /run fungi stop/u,
   );
   expect(child.exitCode).toBeNull();
   await createPrivateLocalServiceManager({ home, directory }).stop();

@@ -18,7 +18,11 @@ import {
   type SavedCredential,
 } from "./local-login.js";
 import { openPrivateModels } from "./local-models.js";
-import { subscriptionNeedsSignIn } from "./subscription-turn.js";
+import {
+  subscriptionAllowance,
+  subscriptionNeedsSignIn,
+  type SubscriptionAllowance,
+} from "./subscription-turn.js";
 export { subscriptionNeedsSignIn };
 import { modelCredentialPermission } from "@fungi.computer/veil/model-credentials";
 import { createPrivateCredentialStore } from "./private-file-credential-store.js";
@@ -47,6 +51,8 @@ export type LocalAuthStatus =
       verified?: boolean | undefined;
       /** The saved subscription was refused; a person must sign in again. */
       reauthenticate?: boolean | undefined;
+      /** The subscription's limits as its last answer here reported them. */
+      allowance?: SubscriptionAllowance | undefined;
       type: AuthType;
     }>
   | Readonly<{
@@ -558,12 +564,16 @@ async function providerStatus(
       provider.id,
       signal,
     );
+    const allowance = await subscriptionAllowance(models, provider.id, signal);
     return reauthenticate
       ? {
           status: { ...status, reauthenticate: true },
           message: "Sign in again (subscription).",
         }
-      : { status, message: "signed in (subscription)" };
+      : {
+          status: allowance === undefined ? status : { ...status, allowance },
+          message: "signed in (subscription)",
+        };
   }
   if (provider.id !== "openai" && provider.id !== "anthropic") {
     const key = await effectiveApiKey(models, provider.id, signal);

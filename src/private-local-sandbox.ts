@@ -1,6 +1,6 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { rmSync } from "node:fs";
+import { existsSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { userInfo } from "node:os";
 import type { NativeSourceReader } from "./private-local-bwrap.js";
 import { z } from "zod";
@@ -32,6 +32,8 @@ export const sandboxStatusSchema = z.strictObject({
   mode: z.enum(["full-access", "workspace", "read-only"]),
   available: z.boolean(),
   reason: sandboxUnavailableReasonSchema.optional(),
+  /** This Agent's store said Full access, but this computer never gave it. */
+  savedFullAccessIgnored: z.literal(true).optional(),
 });
 export type LocalSandboxStatus = z.output<typeof sandboxStatusSchema>;
 
@@ -348,12 +350,39 @@ export function createLocalSandboxControls(
   };
 }
 
+/** Said once when a store's Full access did not come from this computer. */
+export const savedFullAccessIgnoredNotice =
+  "This Agent's saved Full access wasn't given on this computer, so it opened in Workspace. /permissions changes it.";
+
+const sandboxFixes = {
+  unsupported:
+    "To get the sandbox, run fungi on macOS or on Linux with glibc 2.35 or newer.",
+  install:
+    "To get the sandbox, reinstall Fungi with npm install -g outside the folders you work in, or start fungi in a project folder that does not contain the install.",
+  folder: "To get the sandbox, start fungi in another folder.",
+  "startup-refused":
+    "To get the sandbox, fix that error and start fungi again. On Linux, a common cause is that unprivileged user namespaces are turned off.",
+} satisfies Record<SandboxUnavailableReason["kind"], string>;
+
+/** What a person is told when commands run unsandboxed because it cannot start. */
+export function sandboxFullAccessNotice(reason: SandboxUnavailableReason) {
+  return {
+    what: `The sandbox couldn't start here (${reason.message.replace(/\.+$/u, "")}), so commands run with full access to this computer.`,
+    fix: sandboxFixes[reason.kind],
+  };
+}
+
 /** Probe a fresh Agent before deciding its mode; never treat an unavailable backend as a sandboxed run. */
 export function probeLocalSandbox(
   project: string,
   folder: string,
   native?: NativePayloadStaging,
 ): SandboxUnavailableReason | undefined {
+  // Starting the Linux sandbox creates `.fungi`; asking must leave no folder.
+  const markers = [project, resolveAgentFolder(project, folder).absolute].map(
+    (path) => join(path, ".fungi"),
+  );
+  const absent = markers.filter((path) => !existsSync(path));
   try {
     const controls = createLocalSandboxControls({
       project,
@@ -366,5 +395,8 @@ export function probeLocalSandbox(
   } catch (cause) {
     if (cause instanceof LocalSandboxUnavailable) return cause.reason;
     throw cause;
+  } finally {
+    for (const path of new Set(absent))
+      if (existsSync(path) && readdirSync(path).length === 0) rmdirSync(path);
   }
 }

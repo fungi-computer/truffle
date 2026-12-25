@@ -202,14 +202,14 @@ function fakeSocket() {
   const created: { url: URL; headers: Readonly<Record<string, string>> }[] = [];
   const open: (() => void)[] = [];
   const message: ((data: Uint8Array) => void)[] = [];
-  const close: (() => void)[] = [];
+  const close: ((code: number, reason: string) => void)[] = [];
   const error: (() => void)[] = [];
   const socket: SshSocket = {
     send: (data) => {
       sent.push(data);
     },
-    close: () => {
-      for (const listener of close) listener();
+    close: (code, reason) => {
+      for (const listener of close) listener(code, reason);
     },
     onOpen: (listener) => {
       open.push(listener);
@@ -233,8 +233,8 @@ function fakeSocket() {
     message: (data: Uint8Array) => {
       for (const listener of message) listener(data);
     },
-    close: () => {
-      for (const listener of close) listener();
+    close: (code = 1006, reason = "") => {
+      for (const listener of close) listener(code, reason);
     },
     error: () => {
       for (const listener of error) listener();
@@ -276,6 +276,30 @@ it("pipes raw bytes between the streams and the Hub's SSH socket, authenticated 
     // ssh closing its end closes the socket, and the pipe ends cleanly.
     input.end();
     await piped;
+  } finally {
+    await cleanup();
+  }
+});
+
+it("says why the Hub ended an open session to make room", async () => {
+  const { credentialPath, cleanup } = await signedIn();
+  try {
+    const fake = fakeSocket();
+    const piped = pipePrivateComputerSsh(
+      endpoint,
+      "computer 1",
+      { input: new PassThrough(), output: new PassThrough() },
+      { credentialPath, socket: fake.factory },
+    );
+    await expect.poll(() => fake.created.length).toBe(1);
+    fake.open();
+    fake.close(
+      4409,
+      "A paying Team needed the room on this server. Your Workspace is saved.",
+    );
+    await expect(piped).rejects.toThrow(
+      "A paying Team needed the room on this server. Your Workspace is saved.",
+    );
   } finally {
     await cleanup();
   }
