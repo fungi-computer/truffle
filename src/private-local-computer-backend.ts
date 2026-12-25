@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { RpcTarget, newWebSocketRpcSession } from "@fungi.computer/capnweb";
+import { FolderCopies } from "./private-local-folder-copies.js";
 import {
   importSeamSigner,
   seamHeader,
@@ -163,24 +164,71 @@ function mapEntries(
   );
 }
 
+/** Tells what passed, once the reader has read all of it. */
+function readWhole(
+  done: (entries: readonly ChangeEntry[]) => void,
+): TransformStream<ChangeEntry, ChangeEntry> {
+  const entries: ChangeEntry[] = [];
+  return new TransformStream({
+    transform(entry, controller) {
+      entries.push(entry);
+      controller.enqueue(entry);
+    },
+    flush() {
+      done(entries);
+    },
+  });
+}
+
+/** Where the folder's own versions go, and who hears their new names. */
+export type KeptCopies = Readonly<{
+  copies: FolderCopies;
+  onKept: (names: readonly string[]) => void;
+}>;
+
 class FolderSync extends RpcTarget {
   readonly #remote: ComputerdWorkspaceRpc["sync"];
   readonly #paths: FolderPathMap;
+  readonly #kept: KeptCopies | undefined;
 
-  constructor(remote: ComputerdWorkspaceRpc["sync"], paths: FolderPathMap) {
+  constructor(
+    remote: ComputerdWorkspaceRpc["sync"],
+    paths: FolderPathMap,
+    kept: KeptCopies | undefined,
+  ) {
     super();
     this.#remote = remote;
     this.#paths = paths;
+    this.#kept = kept;
   }
 
   async push(input: {
     senderRev: number;
     changes: ReadableStream<ChangeEntry>;
   }) {
-    return await this.#remote.push({
+    const changes = mapEntries(input.changes, (path) =>
+      this.#paths.toLocal(path),
+    );
+    if (this.#kept === undefined)
+      return await this.#remote.push({ senderRev: input.senderRev, changes });
+    const { copies, onKept } = this.#kept;
+    const entries = await Array.fromAsync(changes);
+    if (entries.length > 0) {
+      await settleFolder(this.#remote);
+      await copies.hold(entries, (path) => this.#remote.readEntry(path));
+    }
+    const result = await this.#remote.push({
       senderRev: input.senderRev,
-      changes: mapEntries(input.changes, (path) => this.#paths.toLocal(path)),
+      changes: new ReadableStream({
+        start(controller) {
+          for (const entry of entries) controller.enqueue(entry);
+          controller.close();
+        },
+      }),
     });
+    const names = await copies.applied(entries);
+    if (names.length > 0) onKept(names);
+    return result;
   }
 
   async fetchChanges(input: FetchChangesInput) {
@@ -194,12 +242,28 @@ class FolderSync extends RpcTarget {
         (path) => this.#paths.toLocal(path) ?? [],
       );
     const toComputer = (path: string) => this.#paths.toComputer(path);
+    const copies = this.#kept?.copies;
+    if (input.after !== undefined)
+      await copies?.confirmed(
+        input.after.path === null ? input.after.rev : input.after.rev - 1,
+      );
     const result = await this.#remote.fetchChanges(request);
     return {
       openFilesFlushed: result.openFilesFlushed,
       currentCursor: mapCursor(result.currentCursor, toComputer),
       appliedPushCursor: mapCursor(result.appliedPushCursor, toComputer),
-      stream: mapEntries(result.stream, toComputer),
+      stream: mapEntries(
+        copies === undefined
+          ? result.stream
+          : result.stream.pipeThrough(
+              readWhole((entries) => {
+                copies.offered(
+                  entries.filter(({ path }) => toComputer(path) !== undefined),
+                );
+              }),
+            ),
+        toComputer,
+      ),
     };
   }
 
@@ -280,10 +344,10 @@ export class FolderWorkspaceRpc extends RpcTarget {
   readonly #sync: FolderSync;
   readonly #shell: FolderShell;
 
-  constructor(remote: ComputerdWorkspaceRpc, root: string) {
+  constructor(remote: ComputerdWorkspaceRpc, root: string, kept?: KeptCopies) {
     super();
     const paths = new FolderPathMap(root);
-    this.#sync = new FolderSync(remote.sync, paths);
+    this.#sync = new FolderSync(remote.sync, paths, kept);
     this.#shell = new FolderShell(remote.shell, paths);
   }
 
@@ -498,6 +562,8 @@ export type LocalBackendStatus =
       /** The raw failure, for logs; never shown to the person. */
       cause?: string;
     }>
+  /** The folder's own versions of these files are now beside the Computer's. */
+  | Readonly<{ kind: "kept"; names: readonly string[] }>
   | Readonly<{ kind: "refused" }>;
 
 /** Why the link is down, in terms a person can act on. */
@@ -600,6 +666,8 @@ export async function runLocalComputerBackend(
     root: string;
     computerdPort: number;
     signal: AbortSignal;
+    /** Fungi's own folder for this attachment, outside `root`. */
+    recordFolder: string;
     onStatus?: ((status: LocalBackendStatus) => void) | undefined;
     /** Consecutive 404 refusals before the backend counts as detached. */
     refusedLimit?: number;
@@ -612,7 +680,13 @@ export async function runLocalComputerBackend(
     `ws://127.0.0.1:${String(options.computerdPort)}/ws`,
   );
   const remote: ComputerdWorkspaceRpc = computerd;
-  const folder = new FolderWorkspaceRpc(remote, options.root);
+  const copies = await FolderCopies.open(options.root, options.recordFolder);
+  const folder = new FolderWorkspaceRpc(remote, options.root, {
+    copies,
+    onKept: (names) => {
+      options.onStatus?.({ kind: "kept", names });
+    },
+  });
   const url = dialUrl(options.target);
   let delay = 500;
   let refused = 0;
@@ -623,7 +697,7 @@ export async function runLocalComputerBackend(
       // Settle the folder into computerd's store before the Computer pushes,
       // so its push overwrites or deletes every offline folder edit it
       // conflicts with, also one that no fetch has seen yet.
-      await settleFolder(remote);
+      await settleFolder(remote.sync);
       let socket: WebSocket;
       try {
         socket = await openSocket(
@@ -672,6 +746,7 @@ export async function runLocalComputerBackend(
           { once: true },
         );
       });
+      copies.disconnected();
       try {
         session[Symbol.dispose]();
       } catch (cause) {
@@ -693,8 +768,10 @@ export async function runLocalComputerBackend(
 }
 
 /** A fetch makes computerd's shim reconcile the folder into its store now. */
-async function settleFolder(remote: ComputerdWorkspaceRpc): Promise<void> {
-  const settled = await remote.sync.fetchChanges({
+async function settleFolder(
+  remote: ComputerdWorkspaceRpc["sync"],
+): Promise<void> {
+  const settled = await remote.fetchChanges({
     after: { rev: Number.MAX_SAFE_INTEGER, path: null },
   });
   await settled.stream.cancel();

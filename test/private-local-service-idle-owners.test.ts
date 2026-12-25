@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { hangLimitMs } from "../../../tooling/repository/scripts/test-limits.mjs";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
 import { defineIdFamily } from "@fungi.computer/cairn";
 import type { Session } from "@fungi.computer/session-wire";
@@ -277,7 +278,7 @@ it("releases a future-wake Agent and reopens it when due", async () => {
     vi.useRealTimers();
     await vi.waitFor(() => {
       expect(store.opens).toBe(2);
-    });
+    }, hangLimitMs);
     await fixture.mailRouting().deliver(mail);
     expect(store.opens).toBe(2);
     expect(store.mail).toEqual([mail]);
@@ -343,7 +344,7 @@ it("restart arms released future wakes without opening all saved stores", async 
     vi.useRealTimers();
     await vi.waitFor(() => {
       expect(storeOf(fixture, first).opens).toBe(2);
-    });
+    }, hangLimitMs);
     expect(rest.map((path) => storeOf(fixture, path).opens)).toEqual([1, 1, 1]);
     await restarted.restore();
     expect(storeOf(fixture, first).opens).toBe(2);
@@ -377,7 +378,7 @@ it("shutdown before the first sweep saves an open Agent's future wake and execut
     vi.useRealTimers();
     await vi.waitFor(() => {
       expect(store.executed).toEqual([3_000]);
-    });
+    }, hangLimitMs);
     expect(store.opens).toBe(2);
   } finally {
     await restarted?.close();
@@ -410,7 +411,7 @@ it("shutdown retains a future wake after a client reopens a sleeping Agent", asy
     vi.useRealTimers();
     await vi.waitFor(() => {
       expect(store.executed).toEqual([3_000]);
-    });
+    }, hangLimitMs);
     expect(store.opens).toBe(3);
   } finally {
     await restarted?.close();
@@ -569,10 +570,10 @@ it("a real Local Agent releases a future Loop, survives restart, and runs one du
     }
     await vi.waitFor(() => {
       expect(faux.state.callCount).toBe(1);
-    });
+    }, hangLimitMs);
     await vi.waitFor(async () => {
       expect(await host?.idle()).toEqual({ idle: true, wakeAt: due });
-    });
+    }, hangLimitMs);
     await owners.sweepIdle();
     await owners.sweepIdle();
     expect(closes).toBe(1);
@@ -587,13 +588,13 @@ it("a real Local Agent releases a future Loop, survives restart, and runs one du
     await vi.advanceTimersByTimeAsync(due - start);
     await vi.waitFor(() => {
       expect(faux.state.callCount).toBe(2);
-    });
+    }, hangLimitMs);
     await vi.waitFor(async () => {
       expect(await host?.idle()).toEqual({
         idle: true,
         wakeAt: Date.parse("2026-09-26T14:00:00Z"),
       });
-    });
+    }, hangLimitMs);
     expect(opens).toBe(2);
     await restarted.sweepIdle();
     await restarted.sweepIdle();

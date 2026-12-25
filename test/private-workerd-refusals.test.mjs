@@ -128,6 +128,45 @@ describe(
       }
     });
 
+    it("says how long a command may run, and returns one a signal ended", async () => {
+      const root = await mkdtemp(join(tmpdir(), "fungi-refusals-"));
+      roots.push(root);
+      const processes = createPrivateLocalComputerProcesses(root);
+      try {
+        const source = Knapsack.computer({
+          id: "local-computer",
+          name: "computer",
+          computer: await createPrivateInvocationComputer(
+            root,
+            undefined,
+            processes.scope("session"),
+          ),
+        });
+        const answer = (input) =>
+          run([], `return await computer.exec(${JSON.stringify(input)});`, [
+            source,
+          ]);
+        for (const launch of [
+          { command: "true" },
+          { executable: "true", args: [] },
+        ])
+          await expect(
+            answer({ ...launch, timeoutMs: 900_000 }),
+          ).rejects.toThrow(
+            /The longest a command may run is 780000 ms \(13 minutes\)\. No command was started\. Start longer work as a background process/u,
+          );
+        await expect(
+          answer({ command: "printf early; kill -TERM $$" }),
+        ).resolves.toMatchObject({
+          status: "stopped",
+          signal: "SIGTERM",
+          stdout: "early",
+        });
+      } finally {
+        await processes.close();
+      }
+    });
+
     it("drops an undefined field as JSON does", async () => {
       await expect(
         run(

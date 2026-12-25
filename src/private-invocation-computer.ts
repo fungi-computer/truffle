@@ -1,6 +1,7 @@
 import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
 import { signalProcessGroup } from "./signal-process-group.js";
 import { realpath } from "node:fs/promises";
+import { constants } from "node:os";
 import { relative, resolve, sep } from "node:path";
 import process from "node:process";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -87,14 +88,16 @@ const runCommonFields = {
     .optional(),
   cwd: launchCwdSchema.optional(),
   env: privateLocalExecEnvironmentInput.optional(),
-  // Accepted up to the full invocation deadline and silently clamped to
-  // maximumCommandTimeoutMs (see runCommandAtInvocationBoundary); rejecting
-  // outright here would just trade one confusing failure for another.
+  // A longer time cannot be kept, so it is refused before the command starts.
+  // The advertised JSON Schema could only say "too big", so this rule stays
+  // out of it and is refused here, in words that tell what to do instead.
   timeoutMs: z
     .number()
     .int()
     .min(1)
-    .max(invocationDeadlineMs)
+    .refine((value) => value <= maximumCommandTimeoutMs, {
+      error: `The longest a command may run is ${String(maximumCommandTimeoutMs)} ms (${String(maximumCommandTimeoutMs / 60_000)} minutes). No command was started. Start longer work as a background process with operation "start" and wait for it with operation "wait"`,
+    })
     .default(defaultCommandTimeoutMs),
 };
 /** The intentional shell form: one interpreted command line. */
@@ -153,8 +156,17 @@ const deadlineOutput = z.strictObject({
   message: z.string(),
   ...commandOutputFields,
 });
+/** A signal ended the command; Fungi sent none. */
+const stoppedOutput = z.strictObject({
+  status: z.literal("stopped"),
+  signal: z.string(),
+  elapsedMs: z.number().nonnegative(),
+  message: z.string(),
+  ...commandOutputFields,
+});
 const execOutput = z.discriminatedUnion("status", [
   completedOutput.extend({ sandbox: sandboxResult }),
+  stoppedOutput.extend({ sandbox: sandboxResult }),
   deadlineOutput.extend({ sandbox: sandboxResult }),
 ]);
 const shellInput = z.union([execInput, backgroundExecInput]);
@@ -195,10 +207,7 @@ export function localApprovalDeadline(
   context: InvocationContext,
 ): number {
   const deadline = context.deadlineAt ?? Date.now() + invocationDeadlineMs;
-  const commandBudget =
-    request.operation === "run"
-      ? Math.min(request.timeoutMs, maximumCommandTimeoutMs)
-      : 0;
+  const commandBudget = request.operation === "run" ? request.timeoutMs : 0;
   return deadline - invocationSetupTeardownMarginMs - commandBudget;
 }
 
@@ -291,17 +300,12 @@ function shortCommandLabel(command: string): string {
   return oneLine.length > 80 ? `${oneLine.slice(0, 80)}…` : oneLine;
 }
 
-/** Plain, actionable sentence for a command that hit its (possibly clamped) timeout. */
+/** Plain, actionable sentence for a command that hit its timeout. */
 function commandTimeoutMessage(input: {
   readonly command: string;
   readonly timeoutMs: number;
-  readonly requestedMs: number;
 }): string {
-  const clampNote =
-    input.timeoutMs < input.requestedMs
-      ? ` (clamped from the requested ${String(input.requestedMs)} ms so the command leaves ${String(invocationSetupTeardownMarginMs)} ms of headroom under the ${String(invocationDeadlineMs)} ms invocation deadline)`
-      : "";
-  return `Command exceeded timeoutMs=${String(input.timeoutMs)} ms${clampNote}. Command: ${shortCommandLabel(input.command)}. Rerun with a larger timeoutMs, up to ${String(maximumCommandTimeoutMs)} ms; split longer work into separate tool calls.`;
+  return `Command exceeded timeoutMs=${String(input.timeoutMs)} ms. Command: ${shortCommandLabel(input.command)}. Rerun with a larger timeoutMs, up to ${String(maximumCommandTimeoutMs)} ms; split longer work into separate tool calls.`;
 }
 
 type BoundedOutput = Readonly<{
@@ -311,7 +315,9 @@ type BoundedOutput = Readonly<{
 }>;
 export type ExecOutput = z.output<typeof execOutput>;
 export type ProcessOutput =
-  z.output<typeof completedOutput> | z.output<typeof deadlineOutput>;
+  | z.output<typeof completedOutput>
+  | z.output<typeof stoppedOutput>
+  | z.output<typeof deadlineOutput>;
 
 /** Process stderr has no structured errno; classify only this display hint. */
 function classifySandboxDiagnostic(diagnostic: string): "denial" | "other" {
@@ -600,7 +606,7 @@ function commandResult(
   exitCode: number,
   stdout: BoundedOutput,
   stderr: BoundedOutput,
-): ProcessOutput {
+): z.output<typeof completedOutput> {
   const standardOutput = textOutput(stdout, "stdout");
   const standardError = textOutput(stderr, "stderr");
   return {
@@ -613,6 +619,51 @@ function commandResult(
       standardError.truncation,
     ),
   };
+}
+
+/** Signals a program raises by its own fault, never sent by another program. */
+const crashSignals: ReadonlySet<NodeJS.Signals> = new Set([
+  "SIGABRT",
+  "SIGBUS",
+  "SIGFPE",
+  "SIGILL",
+  "SIGSEGV",
+  "SIGSYS",
+  "SIGTRAP",
+]);
+const signalNameSchema = z
+  .string()
+  .refine((name): name is NodeJS.Signals =>
+    Object.hasOwn(constants.signals, name),
+  );
+/**
+ * Effect fails `exitCode` only when a signal ended the process, and names that
+ * signal nowhere but in this sentence of its cause.
+ */
+const endingSignalSchema = z
+  .object({
+    reason: z.object({
+      method: z.literal("exitCode"),
+      cause: z.object({
+        message: z
+          .string()
+          .transform((text) => text.split("'").at(-2) ?? "")
+          .pipe(signalNameSchema),
+      }),
+    }),
+  })
+  .transform(({ reason }) => reason.cause.message);
+
+/** Tell who ended the command, as far as the signal says it. */
+function stoppedMessage(signal: NodeJS.Signals, elapsedMs: number): string {
+  const after = `after ${(elapsedMs / 1_000).toFixed(1)} s`;
+  if (crashSignals.has(signal))
+    return `The command crashed with ${signal} ${after}. The output until then is returned.`;
+  const memory =
+    signal === "SIGKILL"
+      ? " The system also does this when memory runs out."
+      : "";
+  return `The command was stopped by ${signal} ${after}. Fungi did not stop it: another program or a kill command probably did.${memory} "pkill -f <text>" also stops every command whose own text contains <text>. The output until then is returned.`;
 }
 
 /**
@@ -718,16 +769,12 @@ async function runCommandAtInvocationBoundary(
     home,
     sandbox,
   );
-  const timeoutMs = Math.min(request.timeoutMs, maximumCommandTimeoutMs);
   try {
     return await runPrivateInvocationProcess(
       processCommand,
       signal,
-      timeoutMs,
-      {
-        requestedMs: request.timeoutMs,
-        describeCommand: () => describeRunRequest(request),
-      },
+      request.timeoutMs,
+      { describeCommand: () => describeRunRequest(request) },
       output,
     );
   } catch (cause) {
@@ -756,8 +803,6 @@ export function runPrivateInvocationProcess(
   signal: AbortSignal,
   timeoutMs: number | undefined,
   describe?: Readonly<{
-    /** The timeout actually requested, before any clamp; defaults to `timeoutMs`. */
-    requestedMs?: number;
     /** The real command text, for the timeout message; omitted when not meaningful (e.g. a native helper). */
     describeCommand?: () => string;
   }>,
@@ -784,19 +829,49 @@ export function runPrivateInvocationProcess(
         const stderrFiber = yield* Effect.forkChild(
           captureBoundedOutput(process.stderr, "stderr", output),
         );
+        const end = process.exitCode.pipe(
+          Effect.map((code) => ({
+            kind: "exited" as const,
+            code: Number(code),
+          })),
+          Effect.catch((error) => {
+            const signal = endingSignalSchema.safeParse(error);
+            return signal.success
+              ? Effect.succeed({
+                  kind: "signalled" as const,
+                  signal: signal.data,
+                })
+              : Effect.fail(error);
+          }),
+        );
         const exited = yield* timeoutMs === undefined
-          ? Effect.map(process.exitCode, Option.some)
-          : Effect.timeoutOption(process.exitCode, timeoutMs);
+          ? Effect.map(end, Option.some)
+          : Effect.timeoutOption(end, timeoutMs);
+        const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
         yield* Scope.close(processScope, Exit.void);
         const [stdout, stderr] = yield* Effect.all(
           [Fiber.join(stdoutFiber), Fiber.join(stderrFiber)],
           { concurrency: "unbounded" },
         );
-        if (Option.isSome(exited))
-          return commandResult(Number(exited.value), stdout, stderr);
+        if (Option.isSome(exited)) {
+          if (exited.value.kind === "exited")
+            return commandResult(exited.value.code, stdout, stderr);
+          const stopSignal = exited.value.signal;
+          return {
+            // The shell's own convention, as the cloud Computer reports it.
+            ...commandResult(
+              128 + constants.signals[stopSignal],
+              stdout,
+              stderr,
+            ),
+            status: "stopped",
+            signal: stopSignal,
+            elapsedMs,
+            message: stoppedMessage(stopSignal, elapsedMs),
+          } satisfies ProcessOutput;
+        }
         if (timeoutMs === undefined)
           throw new Error("Missing command deadline");
-        const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
         const standardOutput = textOutput(stdout, "stdout");
         const standardError = textOutput(stderr, "stderr");
         return {
@@ -812,7 +887,6 @@ export function runPrivateInvocationProcess(
               : commandTimeoutMessage({
                   command: describe.describeCommand(),
                   timeoutMs,
-                  requestedMs: describe.requestedMs ?? timeoutMs,
                 }),
           truncated: truncationReport(
             standardOutput.truncation,

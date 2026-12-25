@@ -123,6 +123,7 @@ describe("private Local static worker server", () => {
         ),
       ).rejects.toMatchObject({
         name: "AggregateError",
+        message: outputFailure.message,
         errors: [outputFailure, closeFailure],
       });
       expect(report.mock.calls.map(([, line]) => String(line))).toContainEqual(

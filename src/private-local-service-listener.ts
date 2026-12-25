@@ -18,6 +18,7 @@ import {
 } from "./private-fungi-account.js";
 import {
   createServiceLogLifecycle,
+  sandboxFailureRecord,
   type ServiceDrainPhase,
 } from "./private-local-service-log.js";
 import { stopAllRequestSchema } from "./private-local-stop-all.js";
@@ -235,6 +236,9 @@ export async function runPrivateLocalService(
     },
     diagnostics.approvalDecision,
     onModelStreamRecord,
+    (agentId, event) => {
+      diagnostics.sandboxFailure(sandboxFailureRecord(agentId, event));
+    },
   );
   const prefix = `/service/${serviceId}`;
   const releaseAccountOwner = registerFungiAccountOwner(

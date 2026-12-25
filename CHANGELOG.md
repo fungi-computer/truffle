@@ -1,5 +1,44 @@
 # @fungi.computer/truffle
 
+## 0.29.0
+
+### Minor Changes
+
+- Changes since 0.28.0:
+
+  - fix(deps): update undici, the MCP server, Wrangler, semver and smol-toml
+  - fix(spore): keep the first reason through the update and the local service
+  - fix(local): return the output of a command that a signal ended
+  - feat(agents): send a waiting message now
+  - feat(local): keep the folder's version when the computer's wins
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.51.0
+  - @fungi.computer/carrier@0.5.4
+  - @fungi.computer/knapsack@0.6.8
+  - @fungi.computer/mycelium@0.6.39
+  - @fungi.computer/nacre@0.20.1
+  - @fungi.computer/session-wire@0.1.0
+  - @fungi.computer/shiitake@0.31.0
+  - @fungi.computer/veil@0.15.3
+  - @fungi.computer/watchdog@0.5.0
+  - @fungi.computer/seam@0.2.33
+  - @fungi.computer/shiitake-extensions@0.18.1
+  - @fungi.computer/graft@0.3.86
+  - @fungi.computer/zookeeper@0.2.1
+  - @fungi.computer/approvals@0.7.1
+  - @fungi.computer/bird-dog@0.3.30
+
 ## 0.28.0
 
 ### Minor Changes

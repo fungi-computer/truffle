@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import {
   appendFileSync,
+  chmodSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -507,6 +508,28 @@ describe("private invocation Files port", () => {
     expect(interrupted).toBe(true);
     expect(readFileSync(target, "utf8")).toBe(original);
     expect(readdirSync(root)).toEqual(["note.txt"]);
+  });
+
+  it("names why a replacement stopped when its temporary file stays behind", async () => {
+    const root = await temporaryDirectory("files-replace-leftover");
+    writeFileSync(join(root, "note.txt"), "old");
+    const port = await createPrivateInvocationFilesPort(root);
+    const signal = new AbortController().signal;
+    signal.throwIfAborted = () => {
+      if (readdirSync(root).length === 1) return;
+      chmodSync(root, 0o500);
+      throw new Error("The disk is full.");
+    };
+    try {
+      await expect(
+        port.replace(
+          { path: "note.txt", expectedContent: "old", content: "new" },
+          invocation(signal),
+        ),
+      ).rejects.toThrow("The disk is full. Its temporary file remains.");
+    } finally {
+      chmodSync(root, 0o700);
+    }
   });
 
   it("treats the live mode's hidden records as absent to reads, lists and searches", async () => {

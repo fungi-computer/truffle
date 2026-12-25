@@ -41,6 +41,7 @@ import { createPrivateLocalServiceShutdown } from "../src/private-local-service-
 import { createLocalServiceOwners } from "../src/private-local-service-owner.js";
 import { capturePrivateLocalConfigRoot } from "../src/private-local-config-root.js";
 import { unusedExtensions } from "./fixtures/unused-extensions.js";
+import { markStoreNewer } from "../../../packages/shiitake/test/fixtures/unknown-store-version.js";
 import { writeFreshStore } from "./fixtures/fresh-store.js";
 import {
   fixtureEffectiveModel,
@@ -75,6 +76,7 @@ async function assertIncompatibleStoreRefusal(
   const databasePath = join(root, "agent.sqlite");
   const manager = createPrivateLocalServiceManager({ home });
   const selection = { invocationRoot: root, databasePath, sessionId: "main" };
+  let version = 0;
   try {
     await mkdir(home);
     const database = new DatabaseSync(databasePath);
@@ -89,8 +91,10 @@ async function assertIncompatibleStoreRefusal(
       if (schema !== "local")
         database.exec(`
           CREATE TABLE woodstock_schema (version INTEGER NOT NULL, protocol TEXT NOT NULL);
-          INSERT INTO woodstock_schema VALUES (${schema === "newer" ? "9" : "0"}, 'shiitake.extension/v0');
+          INSERT INTO woodstock_schema VALUES (0, 'shiitake.extension/v0');
         `);
+      if (schema === "newer")
+        version = markStoreNewer(createPrivateSqliteOwner(database));
     } finally {
       database.close();
     }
@@ -153,7 +157,7 @@ async function assertIncompatibleStoreRefusal(
             .prepare("SELECT version, protocol FROM woodstock_schema")
             .get(),
         ).toEqual({
-          version: schema === "newer" ? 9 : 0,
+          version,
           protocol: "shiitake.extension/v0",
         });
     } finally {

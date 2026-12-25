@@ -1,3 +1,4 @@
+import { asFailure } from "./local-failure.js";
 import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
 import { constants, type Dir, type Dirent, type Stats } from "node:fs";
 import {
@@ -509,6 +510,15 @@ async function readHeldLeaf(
   }
 }
 
+/** Why the replacement stopped, and that its temporary file is still there. */
+function leftoverFailure(stopped: Error, cleanup: Error) {
+  return new AggregateError(
+    [stopped, cleanup],
+    `${stopped.message.replace(/\.$/u, "")}. Its temporary file remains.`,
+    { cause: stopped },
+  );
+}
+
 /** Remove an unrenamed temporary file, then report why the replacement stopped. */
 async function discardStaged(
   temporary: string,
@@ -518,10 +528,9 @@ async function discardStaged(
     await unlink(temporary);
   } catch (cleanup) {
     if (!missingPath(cleanup))
-      throw new AggregateError(
-        [cause, cleanup],
-        "Files replace stopped and its temporary file remains",
-        { cause: cleanup },
+      throw leftoverFailure(
+        asFailure(cause, "Files replace stopped"),
+        asFailure(cleanup, "Temporary file removal failed"),
       );
   }
   throw cause;

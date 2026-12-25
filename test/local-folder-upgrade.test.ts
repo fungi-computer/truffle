@@ -22,6 +22,8 @@ import {
 } from "@earendil-works/pi-ai/providers/faux";
 import { acquireNodeStoreLease } from "@fungi.computer/shiitake/node";
 import { initFreshStore } from "./fixtures/fresh-store.js";
+import { markStoreNewer } from "../../../packages/shiitake/test/fixtures/unknown-store-version.js";
+import { createPrivateSqliteOwner } from "../src/private-sqlite-owner.js";
 import { createLocalServiceOwners } from "../src/private-local-service-owner.js";
 import { capturePrivateLocalConfigRoot } from "../src/private-local-config-root.js";
 import { openPrivateLocalRuntimeHost } from "../src/private-local-runtime-host.js";
@@ -115,15 +117,17 @@ function markerOf(path: string): number {
 }
 
 describe("a folder with Agent stores from older Fungi releases", () => {
-  it.each([0, 9])(
-    "keeps refused marker %s byte-identical in place without an archive",
-    async (version) => {
+  it.each(["unreadable", "newer"] as const)(
+    "keeps a store refused as %s byte-identical in place without an archive",
+    async (reason) => {
       const root = await folder();
       // Synthetic downgrade fixture: real historical data with a future marker,
       // not a claim that we can interpret a future Spore's schema.
       const path = await store(root, "downgraded", 3);
       const database = new DatabaseSync(path);
-      database.prepare("UPDATE woodstock_schema SET version = ?").run(version);
+      if (reason === "newer")
+        markStoreNewer(createPrivateSqliteOwner(database));
+      else database.exec("UPDATE woodstock_schema SET version = 0");
       database.close();
       const before = await readFile(path);
       const entries = await readdir(dirname(path));
@@ -144,7 +148,7 @@ describe("a folder with Agent stores from older Fungi releases", () => {
         refused: [
           {
             databasePath: path,
-            reason: version === 9 ? "newer" : "unreadable",
+            reason,
           },
         ],
       });
@@ -156,7 +160,7 @@ describe("a folder with Agent stores from older Fungi releases", () => {
         }),
       ).rejects.toMatchObject({
         name: "LocalStoreSchemaError",
-        reason: version === 9 ? "newer" : "unreadable",
+        reason,
       });
       expect((await readFile(path)).equals(before)).toBe(true);
       await expect(

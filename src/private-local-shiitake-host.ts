@@ -1,3 +1,4 @@
+import { asFailure, joinedFailure } from "./local-failure.js";
 import {
   capturePrivateLocalConfigRoot,
   type PrivateLocalConfigRoot,
@@ -32,23 +33,6 @@ type PrivateLocalRuntimeOwner = Awaited<
   ReturnType<typeof openPrivateLocalRuntimeHost>
 >;
 
-function asPrivateShiitakeFailure(cause: unknown, message: string): Error {
-  return cause instanceof Error ? cause : new Error(message, { cause });
-}
-
-function aggregatePrivateShiitakeFailures(
-  failures: readonly Error[],
-  message: string,
-): Error {
-  if (failures.length === 1) {
-    const [failure] = failures;
-    if (failure === undefined)
-      throw new Error("Missing private Shiitake failure");
-    return failure;
-  }
-  return new AggregateError(failures, message);
-}
-
 async function capturePrivateShiitakeCloseFailure(
   failures: Error[],
   close: () => Promise<void>,
@@ -60,7 +44,7 @@ async function capturePrivateShiitakeCloseFailure(
     await close();
   } catch (cause) {
     logEvent(message, cause);
-    failures.push(asPrivateShiitakeFailure(cause, message));
+    failures.push(asFailure(cause, message));
   }
 }
 
@@ -155,20 +139,14 @@ export async function openPrivateLocalShiitakeHost(
             configRoot,
           );
           if (failures.length > 0)
-            throw aggregatePrivateShiitakeFailures(
-              failures,
-              "Private Shiitake host close failed",
-            );
+            throw joinedFailure(failures, "Private Shiitake host close failed");
         })();
         return closing;
       },
     });
   } catch (cause) {
     const failures = [
-      asPrivateShiitakeFailure(
-        cause,
-        "Private Shiitake host initialization failed",
-      ),
+      asFailure(cause, "Private Shiitake host initialization failed"),
     ];
     await closePrivateShiitakeResources(
       failures,
@@ -177,7 +155,7 @@ export async function openPrivateLocalShiitakeHost(
       owner,
       configRoot,
     );
-    throw aggregatePrivateShiitakeFailures(
+    throw joinedFailure(
       failures,
       "Private Shiitake host initialization failed",
     );
@@ -318,7 +296,7 @@ export async function openPrivateLocalShiitakeWorkerBatch(
             configRoot,
           );
           if (failures.length > 0)
-            throw aggregatePrivateShiitakeFailures(
+            throw joinedFailure(
               failures,
               "Private Shiitake worker batch close failed",
             );
@@ -328,13 +306,10 @@ export async function openPrivateLocalShiitakeWorkerBatch(
     });
   } catch (cause) {
     const failures = [
-      asPrivateShiitakeFailure(
-        cause,
-        "Private Shiitake worker batch initialization failed",
-      ),
+      asFailure(cause, "Private Shiitake worker batch initialization failed"),
     ];
     await closePrivateLocalWorkerBatch(failures, server, owners, configRoot);
-    throw aggregatePrivateShiitakeFailures(
+    throw joinedFailure(
       failures,
       "Private Shiitake worker batch initialization failed",
     );

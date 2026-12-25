@@ -1292,6 +1292,7 @@ describe("private local RuntimeHost", () => {
       ).rejects.toSatisfy((cause: unknown) => {
         if (!(cause instanceof AggregateError)) return false;
         return (
+          cause.message === "opening failed" &&
           cause.errors.includes(openFailure) &&
           cause.errors.includes(agentFailure) &&
           cause.errors.includes(runtimeFailure)

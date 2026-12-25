@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { hostname } from "node:os";
-import { basename, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { FetchLike } from "@modelcontextprotocol/client";
 import { defineIdFamily } from "@fungi.computer/cairn/id";
 import { z } from "zod";
@@ -21,6 +21,7 @@ import {
   startLocalComputerd,
   type LocalBackendStatus,
 } from "./private-local-computer-backend.js";
+import { forgetFolder } from "./private-local-folder-copies.js";
 
 /**
  * `fungi computer attach|status|detach`: this machine's folders as execution
@@ -354,10 +355,25 @@ export async function detachPrivateLocalComputer(
   if (result === undefined) return { kind: "uncertain" };
   if (result.kind === "denied") return { kind: "denied" };
   if (result.kind !== "detached") return { kind: "uncertain" };
+  await forget(host, options, { ...record, backendId });
+  return { kind: "detached" };
+}
+
+/** Where Fungi remembers what one attached folder last had. */
+function recordFolder(options: StoreOptions, backendId: string): string {
+  return join(dirname(options.credentialPath), "attached-folders", backendId);
+}
+
+async function forget(
+  host: Host,
+  options: StoreOptions,
+  record: AttachedRecord,
+): Promise<void> {
   await host.edit(options, (current) =>
     current.filter((candidate) => candidate.requestId !== record.requestId),
   );
-  return { kind: "detached" };
+  if (record.backendId !== undefined)
+    await forgetFolder(recordFolder(options, record.backendId));
 }
 
 /** What `fungi computer status` shows: never a key. */
@@ -434,14 +450,13 @@ export async function runPrivateLocalComputer(
         privateKey: record.privateKey,
       },
       root: record.rootPath,
+      recordFolder: recordFolder(options, record.backendId),
       computerdPort: daemon.port,
       signal: options.signal,
       onStatus: options.onStatus,
     });
     if (outcome === "stopped") return "stopped";
-    await host.edit(options, (current) =>
-      current.filter((candidate) => candidate.requestId !== record.requestId),
-    );
+    await forget(host, options, record);
     return "detached";
   } finally {
     await daemon.stop();

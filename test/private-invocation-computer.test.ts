@@ -1,4 +1,7 @@
-import { signalProcessGroup } from "../../../tooling/proof-runner/process-group.mjs";
+import {
+  signalProcess,
+  signalProcessGroup,
+} from "../../../tooling/proof-runner/process-group.mjs";
 import { directSandbox } from "@fungi.computer/mycelium/testing";
 import {
   access,
@@ -22,7 +25,6 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import process from "node:process";
 import { promisify } from "node:util";
-import * as ChildProcess from "effect/process/ChildProcess";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it } from "vitest";
@@ -38,7 +40,6 @@ import {
   createPrivateInvocationComputer,
   localApprovalDeadline,
   likelySandboxDenied,
-  runPrivateInvocationProcess,
 } from "../src/private-invocation-computer.js";
 import { createPrivateLocalComputerProcesses } from "../src/private-local-computer-processes.js";
 
@@ -46,7 +47,8 @@ const execFile = promisify(execFileCallback);
 
 const temporaryDirectories: string[] = [];
 const execResultSchema = z.strictObject({
-  status: z.enum(["completed", "failed", "deadline_exceeded"]),
+  status: z.enum(["completed", "failed", "stopped", "deadline_exceeded"]),
+  signal: z.string().optional(),
   elapsedMs: z.number().nonnegative().optional(),
   timeoutMs: z.number().positive().optional(),
   message: z.string().optional(),
@@ -458,7 +460,7 @@ it("approval waits reserve the command budget inside the actual execute deadline
       {
         operation: "run",
         command: "true",
-        timeoutMs: 900_000,
+        timeoutMs: 780_000,
       },
       context,
     ),
@@ -807,46 +809,100 @@ describe("private invocation Computer", () => {
     ).resolves.toMatchObject({ status: "completed", stdout: "ready" });
   });
 
-  it("clamps a requested timeout above the safe ceiling instead of rejecting it", async () => {
-    const computer = await createPrivateInvocationComputer(
-      await temporaryDirectory("computer-timeout-clamp"),
+  it("refuses a timeout it cannot keep before the command starts, and names the longest one", async () => {
+    const root = await temporaryDirectory("computer-timeout-limit");
+    const longest: unknown = expect.stringContaining(
+      "The longest a command may run is 780000 ms (13 minutes)",
     );
-    // A command that finishes well inside the clamped ceiling still
-    // succeeds: the clamp only reduces the budget, it never refuses the call.
-    await expect(
-      call(computer, { command: "printf ready", timeoutMs: 840_001 }),
-    ).resolves.toMatchObject({ status: "completed", stdout: "ready" });
+    const processes = createPrivateLocalComputerProcesses(root);
+    try {
+      for (const computer of [
+        await createPrivateInvocationComputer(root),
+        await createPrivateInvocationComputer(
+          root,
+          undefined,
+          processes.scope("timeout-limit"),
+        ),
+      ]) {
+        for (const input of [
+          { command: "touch started" },
+          { executable: "touch", args: ["started"] },
+        ]) {
+          const refusal: unknown = await computer
+            .call("exec", { ...input, timeoutMs: 780_001 }, invocation())
+            .then(
+              (value) => value,
+              (cause: unknown) => cause,
+            );
+          expect(refusal).toBeInstanceOf(InvalidOperationInput);
+          expect(refusal).toMatchObject({
+            issues: [
+              {
+                path: ["timeoutMs"],
+                message: longest,
+              },
+            ],
+          });
+        }
+        await expect(
+          call(computer, { command: "printf ready", timeoutMs: 780_000 }),
+        ).resolves.toMatchObject({ status: "completed", stdout: "ready" });
+      }
+      expect(await exists(join(root, "started"))).toBe(false);
+    } finally {
+      await processes.close();
+    }
   });
 
-  it("names the clamp and the command in a clamped command's timeout message", async () => {
-    // A real clamp always runs at the 780000 ms ceiling, far too long for a
-    // unit test to wait out. runPrivateInvocationProcess takes the effective
-    // timeoutMs and the originally requested one as separate arguments, so
-    // this exercises the exact message-building logic at a fast, explicit
-    // 20 ms timeout while still reporting (correctly) that it was clamped
-    // down from a much larger request.
-    const command = ChildProcess.make("sh", [
-      "-c",
-      "while :; do sleep 1; done",
-    ]);
-    const result = await runPrivateInvocationProcess(
-      command,
-      new AbortController().signal,
-      20,
-      {
-        requestedMs: 840_001,
-        describeCommand: () => "while :; do sleep 1; done",
-      },
+  it("names the command and the longest time in a timeout message", async () => {
+    const computer = await createPrivateInvocationComputer(
+      await temporaryDirectory("computer-timeout-message"),
     );
+    const result = await call(computer, {
+      command: "while :; do sleep 1; done",
+      timeoutMs: 20,
+    });
     expect(result.status).toBe("deadline_exceeded");
-    if (result.status !== "deadline_exceeded")
-      throw new Error("Expected a command timeout");
     expect(result.message).toContain("timeoutMs=20 ms");
-    expect(result.message).toContain("clamped from the requested 840001 ms");
     expect(result.message).toContain("780000 ms");
-    expect(result.message).toContain("900000 ms");
     expect(result.message).toContain("while :; do sleep 1; done");
   });
+
+  it.each([
+    { signal: "SIGTERM", exitCode: 143, says: "Fungi did not stop it" },
+    { signal: "SIGKILL", exitCode: 137, says: "memory runs out" },
+    { signal: "SIGSEGV", exitCode: 139, says: "crashed with SIGSEGV" },
+  ] as const)(
+    "returns the output of a command another program ended with $signal",
+    async ({ signal, exitCode, says }) => {
+      const root = await temporaryDirectory("computer-stopped");
+      const computer = await createPrivateInvocationComputer(root);
+      const pidFile = join(root, "pid");
+      const running = call(computer, {
+        command:
+          "printf early; printf warning >&2; echo $$ > pid.new; mv pid.new pid; while :; do sleep 0.1; done",
+      });
+      // The test's own time limit bounds this; a busy machine may start slowly.
+      while (!(await exists(pidFile))) await delay(10);
+      const pid = z.coerce
+        .number()
+        .int()
+        .min(2)
+        .parse(await readFile(pidFile, "utf8"));
+      signalProcess(pid, signal);
+      const result = await running;
+      expect(result).toMatchObject({
+        status: "stopped",
+        signal,
+        exitCode,
+        stdout: "early",
+        stderr: "warning",
+        truncated: false,
+      });
+      expect(result.elapsedMs).toBeGreaterThan(0);
+      expect(result.message).toContain(says);
+    },
+  );
 
   it("returns bounded stdout and stderr for completed and failed shell commands", async () => {
     const computer = await createPrivateInvocationComputer(
@@ -1015,7 +1071,7 @@ describe("private invocation Computer", () => {
     expect(await exists(marker)).toBe(false);
   });
 
-  it("cleans a child when the command fails after process acquisition", async () => {
+  it("cleans a child when the command ends itself after process acquisition", async () => {
     const root = await temporaryDirectory("computer-early-failure");
     const marker = join(root, "marker");
     const parent = join(root, "parent");
@@ -1025,7 +1081,7 @@ describe("private invocation Computer", () => {
       call(computer, {
         command: `printf %s "$$" > ${shellLiteral(parent)}; (sleep 5; : > ${shellLiteral(marker)}) & kill -KILL $$`,
       }),
-    ).rejects.toBeDefined();
+    ).resolves.toMatchObject({ status: "stopped", signal: "SIGKILL" });
     expect(await groupAbsent(parent)).toBe(true);
     expect(await exists(marker)).toBe(false);
   });

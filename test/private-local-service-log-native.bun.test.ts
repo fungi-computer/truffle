@@ -14,7 +14,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { createServiceLogLifecycle } from "../src/private-local-service-log.js";
+import {
+  createServiceLogLifecycle,
+  sandboxFailureRecord,
+} from "../src/private-local-service-log.js";
 import { localFailureMetadata } from "../src/log-event.js";
 
 // Exercise the existing lifecycle's default writer on the native filesystem,
@@ -329,6 +332,74 @@ test("one typed rule match lands in the isolated HOME service log, without argum
       executable: "git",
       ruleId: "sha256-rule-id",
     });
+  } finally {
+    diagnostics.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed execute is found in the service log by its ref, with its cause and no error text", async () => {
+  const root = await fixture();
+  const directory = join(root, "home", ".fungi", "service");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const diagnostics = openDiagnostics(directory);
+  try {
+    diagnostics.sandboxFailure(
+      sandboxFailureRecord("agent-1", {
+        kind: "sandbox_failure",
+        ref: "7zf2tqp1fgbeegwoup8so",
+        executionId: "7zf2tqp1fgbeegwoup8so",
+        adapter: "effect",
+        buildSha: null,
+        tag: "Unknown",
+        healthAlert: true,
+        fields: {
+          rawCause: {
+            name: "PlatformError",
+            message: "ChildProcess.exitCode (sh -c TOKEN=hunter2 deploy)",
+            stack:
+              "PlatformError: TOKEN=hunter2\n    at run (/Users/someone/spawner.js:448:30)",
+            reason: {
+              _tag: "Unknown",
+              module: "ChildProcess",
+              method: "exitCode",
+              pathOrDescriptor: "sh -c TOKEN=hunter2 deploy",
+              cause: { name: "Error", message: "TOKEN=hunter2", code: "EPERM" },
+            },
+          },
+        },
+      }),
+    );
+    diagnostics.close();
+    const log = await readFile(join(directory, "service.jsonl"), "utf8");
+    expect(log).not.toContain("hunter2");
+    expect(log).not.toContain("someone");
+    const records = log
+      .trimEnd()
+      .split("\n")
+      .map((line) =>
+        z.looseObject({ event: z.string() }).parse(JSON.parse(line)),
+      )
+      .filter((record) => record.event === "sandbox-failure");
+    expect(records).toEqual([
+      {
+        source: "local-service",
+        event: "sandbox-failure",
+        timestamp: expect.any(String),
+        pid: process.pid,
+        version: "source",
+        agentId: "agent-1",
+        ref: "7zf2tqp1fgbeegwoup8so",
+        tag: "Unknown",
+        healthAlert: true,
+        causes: [
+          "PlatformError",
+          "Unknown ChildProcess exitCode",
+          "Error EPERM",
+        ],
+        frames: ["spawner.js:448:30"],
+      },
+    ]);
   } finally {
     diagnostics.close();
     await rm(root, { recursive: true, force: true });

@@ -118,7 +118,7 @@ export async function createPrivateFilesPatch(
     } finally {
       standalone?.close();
     }
-    if (result.status === "deadline_exceeded")
+    if (result.status === "deadline_exceeded" || result.status === "stopped")
       return {
         status: "failed",
         exitCode: result.exitCode,

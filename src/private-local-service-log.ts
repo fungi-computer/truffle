@@ -7,6 +7,7 @@ import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import { join } from "node:path";
 import { localFailureMetadata, createLocalFailureLogger } from "./log-event.js";
+import type { SandboxFailureEvent } from "@fungi.computer/mycelium";
 import { z } from "zod";
 import {
   encodeModelStreamRecord,
@@ -185,6 +186,66 @@ export function createServiceStreamCapture(
   };
 }
 
+/** A failed `execute`, found by the reference its Agent was shown. */
+export type SandboxFailureRecord = Readonly<{
+  agentId: string;
+  ref: string;
+  tag: SandboxFailureEvent["tag"];
+  healthAlert: boolean;
+  /** Error names, codes and system calls of the cause chain, outermost first. */
+  causes: readonly string[];
+  /** `file:line:column` of the outermost cause; never its text. */
+  frames: readonly string[];
+}>;
+
+const causeLabelSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/);
+const causeLabelFields = [
+  "name",
+  "_tag",
+  "code",
+  "module",
+  "method",
+  "syscall",
+] as const;
+const causeSchema = z.looseObject({});
+const causeStackSchema = z.object({ stack: z.string() });
+const maximumCauseDepth = 8;
+
+/**
+ * Keep what identifies the cause and drop every message: an error text can hold
+ * the command, a path or a secret. The chat's own store keeps the full event.
+ */
+export function sandboxFailureRecord(
+  agentId: string,
+  event: SandboxFailureEvent,
+): SandboxFailureRecord {
+  const causes: string[] = [];
+  let frames: readonly string[] = [];
+  let current: unknown = event.fields.rawCause ?? event.fields.cause;
+  for (let depth = 0; depth < maximumCauseDepth; depth++) {
+    const cause = causeSchema.safeParse(current);
+    if (!cause.success) break;
+    const labels = causeLabelFields.flatMap((field) => {
+      const label = causeLabelSchema.safeParse(cause.data[field]);
+      return label.success ? [label.data] : [];
+    });
+    causes.push([...new Set(labels)].join(" "));
+    const stack = causeStackSchema.safeParse(cause.data);
+    if (frames.length === 0 && stack.success)
+      frames = stackFrames(stack.data.stack);
+    // Effect's PlatformError keeps the system error under `reason`.
+    current = cause.data.reason ?? cause.data.rawCause ?? cause.data.cause;
+  }
+  return {
+    agentId,
+    ref: event.ref,
+    tag: event.tag,
+    healthAlert: event.healthAlert,
+    causes: causes.filter((label) => label !== ""),
+    frames,
+  };
+}
+
 /** Catchable observations, not an inferred cause for a missing final record. */
 export type ServiceLogEvent =
   | Readonly<{ event: "starting" }>
@@ -224,6 +285,7 @@ export type ServiceLogEvent =
       scope?: "once" | "always";
       ruleId?: string;
     }>
+  | (Readonly<{ event: "sandbox-failure" }> & SandboxFailureRecord)
   | Readonly<{ event: "memory"; rss: number; heap: HeapStatistics }>
   | Readonly<{ event: "memory-unavailable"; failure: FailureMetadata }>
   | Readonly<{
@@ -270,6 +332,7 @@ export type ServiceLogLifecycle = Readonly<{
       "event"
     >,
   ) => void;
+  sandboxFailure: (failure: SandboxFailureRecord) => void;
   recoveryDisabled: (code: RecoveryPersistenceFailureCode) => void;
   /** Synchronous, so it lands before the bounded drain exits the process. */
   drainTimeout: (
@@ -282,13 +345,18 @@ export type ServiceLogLifecycle = Readonly<{
   close: () => void;
 }>;
 
-const workerDiedFrameLimit = 12;
+const failureFrameLimit = 12;
 
 /** Where a failure was thrown, by file name only: no message and no home path. */
 function failureFrames(cause: unknown): readonly string[] {
-  if (!(cause instanceof Error) || cause.stack === undefined) return [];
-  return [...cause.stack.matchAll(/([\w.-]{1,96}:\d{1,9}:\d{1,9})\)?$/gmu)]
-    .slice(0, workerDiedFrameLimit)
+  return cause instanceof Error && cause.stack !== undefined
+    ? stackFrames(cause.stack)
+    : [];
+}
+
+function stackFrames(stack: string): readonly string[] {
+  return [...stack.matchAll(/([\w.-]{1,96}:\d{1,9}:\d{1,9})\)?$/gmu)]
+    .slice(0, failureFrameLimit)
     .flatMap((match) => match[1] ?? []);
 }
 
@@ -559,6 +627,9 @@ export function createServiceLogLifecycle(
     },
     approvalDecision(decision) {
       emit({ event: "exec-approval-decision", ...decision });
+    },
+    sandboxFailure(failure) {
+      emit({ event: "sandbox-failure", ...failure });
     },
     recoveryDisabled(code) {
       if (closed || recovery !== undefined) return;

@@ -6,6 +6,7 @@ import type {
   AbortCommand,
   BranchCommand,
   CancelCommand,
+  SendNowCommand,
   CancelResult,
   CompactCommand,
   ForkCommand,
@@ -17,6 +18,7 @@ import type {
   TitleCommand,
 } from "@fungi.computer/session-wire";
 import type { InputSource } from "@fungi.computer/shiitake";
+import { asFailure, joinedFailure } from "./local-failure.js";
 import { createLocalFailureLogger } from "./log-event.js";
 import { modeWithinCeiling } from "./private-local-permission-mode.js";
 import { resolveAgentFolder } from "./private-local-sandbox-policy.js";
@@ -276,6 +278,9 @@ export function createLocalServiceOwners(
   onModelStreamRecord?: Parameters<
     typeof openPrivateLocalRuntimeHost
   >[0]["onModelStreamRecord"],
+  onSandboxFailure: NonNullable<
+    Parameters<typeof openPrivateLocalRuntimeHost>[0]["onSandboxFailure"]
+  > = () => undefined,
 ) {
   deferExtensionArchiveNotices(configRoot.home);
   const logEvent = createLocalFailureLogger(configRoot);
@@ -537,14 +542,16 @@ export function createLocalServiceOwners(
         const discarded = await Promise.allSettled(
           prepared.map((staged) => staged.discard()),
         );
-        const failures: unknown[] = [];
+        const failures: Error[] = [];
         for (const result of discarded)
-          if (result.status === "rejected") failures.push(result.reason);
+          if (result.status === "rejected")
+            failures.push(
+              asFailure(result.reason, "Configuration cleanup failed"),
+            );
         if (failures.length > 0)
-          throw new AggregateError(
-            [cause, ...failures],
+          throw joinedFailure(
+            [asFailure(cause, "Configuration reload failed"), ...failures],
             "Configuration reload failed; candidate cleanup also failed",
-            { cause },
           );
         throw cause;
       } finally {
@@ -707,7 +714,9 @@ export function createLocalServiceOwners(
   ): Session {
     const session = owner.getSession(sessionId, attachment, inputSource);
     function command(input: PromptCommand | CompactCommand): Promise<Accepted>;
-    function command(input: CancelCommand): Promise<CancelResult>;
+    function command(
+      input: CancelCommand | SendNowCommand,
+    ): Promise<CancelResult>;
     function command(
       input: AbortCommand | BranchCommand | OperatorCommand | TitleCommand,
     ): Promise<undefined>;
@@ -1135,6 +1144,7 @@ export function createLocalServiceOwners(
         meshAdmission,
         onExecRuleMatch,
         onExecApprovalDecision,
+        onSandboxFailure,
       };
       if (onModelStreamRecord !== undefined)
         options = { ...options, onModelStreamRecord };
@@ -1745,6 +1755,7 @@ export function createLocalServiceOwners(
               mail: mailRouting(invocationRoot),
               onExecRuleMatch,
               onExecApprovalDecision,
+              onSandboxFailure,
             };
             if (onModelStreamRecord !== undefined)
               options = { ...options, onModelStreamRecord };

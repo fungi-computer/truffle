@@ -2,6 +2,7 @@ import {
   FungiMessageMetaSchema,
   mergeWorkMetadata,
 } from "@fungi.computer/agar/agents";
+import { asFailure, joinedFailure } from "./local-failure.js";
 import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
 import type { OutstandingDelegation } from "@fungi.computer/shiitake/fleet";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
@@ -46,6 +47,7 @@ import {
   resolve,
 } from "node:path";
 import { createHash } from "node:crypto";
+import type { SandboxFailureEvent } from "@fungi.computer/mycelium";
 import type { LocalModelStreamObserver } from "./private-local-service-trace.js";
 import { imagesForProvider } from "./local-image-fit.js";
 import { yieldToEventLoop } from "./private-local-event-loop-yield.js";
@@ -103,6 +105,7 @@ import {
   type PromptCommand,
   type CompactCommand,
   type CancelCommand,
+  type SendNowCommand,
   type AbortCommand,
   type BranchCommand,
   type OperatorCommand,
@@ -304,6 +307,8 @@ export type PrivateLocalRuntimeHostOptions = Readonly<{
   ) => void;
   /** The human's committed approval choice, without command text or secrets. */
   onExecApprovalDecision?: (event: Readonly<ExecApprovalDecision>) => void;
+  /** Every failed `execute` of this Agent, for the service's own log. */
+  onSandboxFailure?: (agentId: string, event: SandboxFailureEvent) => void;
   /** Existing Agent database to reopen instead of creating a fresh local store. */
   databasePath?: string | undefined;
   /** Stable Local store identity for replaying one Agent create request. */
@@ -561,10 +566,12 @@ function ensureLocalAgentId(
       try {
         database.exec("ROLLBACK");
       } catch (rollbackCause) {
-        throw new AggregateError(
-          [cause, rollbackCause],
+        throw joinedFailure(
+          [
+            asFailure(cause, "Local transaction failed"),
+            asFailure(rollbackCause, "Local rollback failed"),
+          ],
           "Local transaction and rollback failed",
-          { cause: rollbackCause },
         );
       }
     }
@@ -793,10 +800,12 @@ export async function resolvePrivateLocalCreateStore(
       try {
         database.exec("ROLLBACK");
       } catch (rollbackCause) {
-        throw new AggregateError(
-          [cause, rollbackCause],
+        throw joinedFailure(
+          [
+            asFailure(cause, "Local transaction failed"),
+            asFailure(rollbackCause, "Local rollback failed"),
+          ],
           "Local transaction and rollback failed",
-          { cause: rollbackCause },
         );
       }
     }
@@ -1668,19 +1677,6 @@ export function createPrivateLocalRuntimeHost(): RuntimeHost {
   return localRuntimeOwner().runtime;
 }
 
-function asLocalFailure(cause: unknown, message: string): Error {
-  return cause instanceof Error ? cause : new Error(message, { cause });
-}
-
-function aggregateLocalFailures(failures: readonly Error[], message: string) {
-  if (failures.length === 1) {
-    const [failure] = failures;
-    if (failure === undefined) throw new Error("Missing local close failure");
-    return failure;
-  }
-  return new AggregateError(failures, message);
-}
-
 async function captureCloseFailure(
   close: () => Promise<void>,
   message: string,
@@ -1689,7 +1685,7 @@ async function captureCloseFailure(
     await close();
     return undefined;
   } catch (cause) {
-    return asLocalFailure(cause, message);
+    return asFailure(cause, message);
   }
 }
 
@@ -1736,7 +1732,7 @@ export async function closePrivateLocalResources(
   );
   if (runtimeFailure !== undefined) {
     failures.push(runtimeFailure);
-    throw aggregateLocalFailures(failures, "Local host close failed");
+    throw joinedFailure(failures, "Local host close failed");
   }
 
   const providerCacheKey = resources.providerCacheKey;
@@ -1758,7 +1754,7 @@ export async function closePrivateLocalResources(
     );
     if (databaseFailure !== undefined) {
       failures.push(databaseFailure);
-      throw aggregateLocalFailures(failures, "Local host close failed");
+      throw joinedFailure(failures, "Local host close failed");
     }
   }
 
@@ -1770,7 +1766,7 @@ export async function closePrivateLocalResources(
     if (leaseFailure !== undefined) failures.push(leaseFailure);
   }
   if (failures.length > 0)
-    throw aggregateLocalFailures(failures, "Local host close failed");
+    throw joinedFailure(failures, "Local host close failed");
 }
 
 /** Adapt Core's store refusal without reclassifying other opening failures. */
@@ -1781,7 +1777,7 @@ function localHostOpeningFailure(cause: unknown, databasePath: string): Error {
     cause.cause === "incompatible"
   )
     return new LocalStoreSchemaError(databasePath, "unreadable", { cause });
-  return asLocalFailure(cause, "Local host opening failed");
+  return asFailure(cause, "Local host opening failed");
 }
 
 /**
@@ -2416,7 +2412,13 @@ export async function openPrivateLocalRuntimeHost(
       extensions: localTools.extensions,
       model: modelSource,
       instructions: createPrivateLocalInstructionSource(),
-      tools: localTools.tools,
+      tools: {
+        ...localTools.tools,
+        onSandboxFailure: (event: SandboxFailureEvent) => {
+          input.onSandboxFailure?.(agentId, event);
+          return Promise.resolve();
+        },
+      },
       // Stored keys and sign-in tokens: refused when pasted into a prompt,
       // scrubbed when output prints one.
       redaction: openLocalVaultRedaction(
@@ -2516,7 +2518,9 @@ export async function openPrivateLocalRuntimeHost(
       function command(
         input: PromptCommand | CompactCommand,
       ): Promise<Accepted>;
-      function command(input: CancelCommand): Promise<CancelResult>;
+      function command(
+        input: CancelCommand | SendNowCommand,
+      ): Promise<CancelResult>;
       function command(
         input: AbortCommand | BranchCommand | OperatorCommand | TitleCommand,
       ): Promise<undefined>;

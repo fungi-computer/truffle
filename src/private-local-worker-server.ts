@@ -1,3 +1,4 @@
+import { asFailure, joinedFailure } from "./local-failure.js";
 import { createLocalFailureLogger } from "./log-event.js";
 import {
   capturePrivateLocalConfigRoot,
@@ -96,10 +97,6 @@ async function readWorkers(
   return workers;
 }
 
-function asFailure(cause: unknown, message: string): Error {
-  return cause instanceof Error ? cause : new Error(message, { cause });
-}
-
 function readyRecord(batch: PrivateLocalShiitakeWorkerBatch) {
   return JSON.stringify({
     status: "ready",
@@ -169,7 +166,7 @@ export async function runPrivateLocalWorkerServer(
     signals.off("SIGTERM", onSignal);
   }
   if (initiating !== undefined && closeFailure !== undefined)
-    throw new AggregateError(
+    throw joinedFailure(
       [initiating, closeFailure],
       "Worker server startup and close failed",
     );
