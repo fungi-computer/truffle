@@ -132,6 +132,8 @@ it("a saved Always allow git commit applies to a later -am; shell asks once", as
         recordId = result.record.recordId;
         await decided.promise;
         const applied = await ledger.apply(recordId, apply);
+        if (applied.kind === "waiting")
+          throw new Error("A local command never waits");
         return applied.kind === "applied"
           ? shellOutput.parse(applied.output)
           : applied;

@@ -2351,6 +2351,9 @@ export async function openPrivateLocalRuntimeHost(
             pending.recordId,
             escapeApply({ ...context, signal }),
           );
+          // A local command answers when it ends; nothing here asks it again.
+          if (result.kind === "waiting")
+            return { kind: "refused", reason: "in-flight" };
           return result.kind === "applied"
             ? shellOutput.parse(result.output)
             : result;

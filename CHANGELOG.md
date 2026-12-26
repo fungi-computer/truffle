@@ -1,5 +1,27 @@
 # @fungi.computer/truffle
 
+## 0.30.1
+
+### Patch Changes
+
+- Changes since 0.30.0:
+
+  - fix(approvals): satisfy lint, types and API docs for waiting work
+  - fix(approvals): keep asking a pending app method until it settles
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.53.0
+  - @fungi.computer/approvals@0.7.3
+  - @fungi.computer/shiitake-extensions@0.18.3
+  - @fungi.computer/knapsack@0.6.10
+  - @fungi.computer/nacre@0.21.1
+  - @fungi.computer/session-wire@0.1.2
+  - @fungi.computer/shiitake@0.31.2
+  - @fungi.computer/graft@0.3.88
+  - @fungi.computer/zookeeper@0.2.3
+
 ## 0.30.0
 
 ### Minor Changes
