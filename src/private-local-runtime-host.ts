@@ -273,6 +273,8 @@ export type PrivateLocalTools = Readonly<{
   port: Awaited<ReturnType<typeof createPrivateInvocationFilesPort>>;
   tools: NonNullable<ShiitakeOptions["tools"]>;
   extensions: ExtensionRosterV0;
+  /** The installed extensions these tools were assembled from. */
+  installed: LocalAgentExtensions;
   /** Background Computer processes, scoped per Session; the host closes them. */
   processes: PrivateLocalComputerProcesses;
 }>;
@@ -349,8 +351,10 @@ export type PrivateLocalRuntimeHostOptions = Readonly<{
 export type PrivateLocalRuntimeHost = Readonly<{
   /** Native host-only form/record binding; never a Session or model command. */
   presentApproval: PrivateLocalTools["presentApproval"];
+  /** A change of Team alone keeps the accepted extensions and PATH. */
   prepareReload: (
-    configuration: LocalRuntimeConfiguration,
+    change:
+      LocalRuntimeConfiguration | Pick<LocalRuntimeConfiguration, "fungiMcp">,
   ) => ReturnType<
     Awaited<ReturnType<typeof Shiitake.make>>["prepareConfiguration"]
   >;
@@ -1653,6 +1657,7 @@ export async function createPrivateLocalTools(
   return {
     ...initial,
     tools: initial.tools,
+    installed,
     port,
     processes,
     configure,
@@ -2592,6 +2597,7 @@ export async function openPrivateLocalRuntimeHost(
         },
       };
     };
+    let { installed } = localTools;
     const session = getSession(initialSessionId);
     let closing: Promise<void> | undefined;
     return Object.freeze({
@@ -2659,19 +2665,21 @@ export async function openPrivateLocalRuntimeHost(
         return deleted;
       },
       extensions: sessionOwner.extensions,
-      prepareReload: async (configuration) => {
+      prepareReload: async (change) => {
+        const next = {
+          installed,
+          clientPath: servicePath,
+          ...change,
+        };
         const prepared = await sessionOwner.prepareConfiguration(
-          localTools.configure(
-            configuration.installed,
-            configuration.fungiMcp,
-            configuration.clientPath,
-          ),
+          localTools.configure(next.installed, next.fungiMcp, next.clientPath),
         );
         return {
           discard: prepared.discard,
           commit: () => {
             prepared.commit();
-            servicePath = configuration.clientPath;
+            installed = next.installed;
+            servicePath = next.clientPath;
           },
         };
       },

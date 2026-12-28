@@ -39,6 +39,7 @@ export {
 } from "./private-local-sandbox.js";
 export { otherPathKeptNotice } from "./private-local-exec-path.js";
 export { createPrivateWorkerdSandbox } from "./private-workerd-sandbox.js";
+export { FungiSignInRequiredError } from "./private-fungi-auth-error.js";
 export {
   signInFungiAccount,
   signInFungiAccountWithDeviceCode,
@@ -47,6 +48,9 @@ export {
   platformBrowserAvailable,
   signOutFungiAccount,
   readFungiAccountStatus,
+  readFungiAccountTeams,
+  readFungiSignIn,
+  fungiMcpTeamEndpoint,
   switchFungiAccountTeam,
   freshFungiAccess,
   createFungiAccountOAuth,
@@ -123,6 +127,7 @@ export {
   type LocalAcpStdioOptions,
 } from "./private-local-acp-stdio.js";
 export {
+  countPrivateTeamComputers,
   createPrivateTeamComputer,
   deletePrivateTeamComputer,
   readPrivateComputerPrices,

@@ -1,6 +1,7 @@
 import { localFailureMetadata, createLocalFailureLogger } from "./log-event.js";
 import type { LocalModelStreamObserver } from "./private-local-service-trace.js";
 import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
 import { ShiitakeError } from "@fungi.computer/session-wire";
 import { toShiitakeErrorWire } from "@fungi.computer/session-wire/http";
 import {
@@ -22,7 +23,6 @@ import {
   type ServiceDrainPhase,
 } from "./private-local-service-log.js";
 import { stopAllRequestSchema } from "./private-local-stop-all.js";
-import { FungiMcpSelectionConflict } from "./private-fungi-mcp-selection.js";
 import {
   LocalSandboxUnavailable,
   stageNativeForHost,
@@ -80,8 +80,6 @@ import {
   sandboxStatusSchema,
   type ServiceRecord,
 } from "./private-local-service-discovery.js";
-
-type SelectionInput = z.infer<typeof selectionSchema>;
 
 /** Private UI routes kept at once; see `evictOldestIdlePrivateRoute`. */
 export const maxPrivateRoutes = 64;
@@ -247,6 +245,8 @@ export async function runPrivateLocalService(
   );
   const app = new Hono();
   app.onError((error, context) => {
+    // An oversized body is the caller's refusal, not a service failure.
+    if (error instanceof HTTPException) return error.getResponse();
     diagnostics.failure(localFailureMetadata("service.request", error));
     if (
       error instanceof ShiitakeError &&
@@ -287,8 +287,6 @@ export async function runPrivateLocalService(
         { code: "agent_selection_ambiguous", agentIds: error.agentIds },
         409,
       );
-    if (error instanceof FungiMcpSelectionConflict)
-      return context.json({ error: error.message }, 409);
     if (error instanceof AgentArchiveRefused)
       return context.json(
         {
@@ -352,7 +350,6 @@ export async function runPrivateLocalService(
    */
   const mount = (
     selected: Awaited<ReturnType<typeof owners.select>>,
-    fungiMcp: SelectionInput["fungiMcp"],
     attachment: LocalUiAttachment | undefined,
   ) => {
     // Inspectors share a read route; each UI gets a private host-issued route.
@@ -364,7 +361,6 @@ export async function runPrivateLocalService(
       const target = {
         invocationRoot: selected.invocationRoot,
         databasePath: selected.databasePath,
-        fungiMcp,
       };
       mounted = {
         path,
@@ -613,27 +609,56 @@ export async function runPrivateLocalService(
           ),
         ),
     );
-    app.post(`${prefix}/reload`, async (context) => {
-      try {
-        const input = z
-          .strictObject({
-            invocationRoot: z.string().min(1),
-            clientPath: privateLocalExecPathSchema,
-          })
-          .parse(await context.req.json());
-        await owners.reload(input.invocationRoot, input.clientPath);
-        return context.json({
-          message: "Configuration reloaded; applies from the next turn",
-        });
-      } catch (cause) {
-        return context.json(
-          {
-            error: `${cause instanceof Error ? cause.message : String(cause)}\nOld configuration kept.`,
-          },
-          400,
-        );
-      }
-    });
+    app.post(
+      `${prefix}/reload`,
+      bodyLimit({ maxSize: 32 * 1024 }),
+      async (context) => {
+        try {
+          const input = z
+            .strictObject({
+              invocationRoot: z.string().min(1),
+              clientPath: privateLocalExecPathSchema,
+            })
+            .parse(await context.req.json());
+          await owners.reload(input.invocationRoot, input.clientPath);
+          return context.json({
+            message: "Configuration reloaded; applies from the next turn",
+          });
+        } catch (cause) {
+          return context.json(
+            {
+              error: `${cause instanceof Error ? cause.message : String(cause)}\nOld configuration kept.`,
+            },
+            400,
+          );
+        }
+      },
+    );
+    app.post(
+      `${prefix}/team`,
+      bodyLimit({ maxSize: 32 * 1024 }),
+      async (context) => {
+        try {
+          const input = z
+            .strictObject({
+              invocationRoot: z.string().min(1),
+              apply: z.boolean(),
+            })
+            .parse(await context.req.json());
+          if (input.apply) await owners.applyTeam(input.invocationRoot);
+          return context.json({
+            teams: await owners.openTeams(input.invocationRoot),
+          });
+        } catch (cause) {
+          return context.json(
+            {
+              error: `${cause instanceof Error ? cause.message : String(cause)}\nOld configuration kept.`,
+            },
+            400,
+          );
+        }
+      },
+    );
     app.post(`${prefix}/stop-all`, async (context) =>
       context.json(
         await owners.stopAll(
@@ -682,7 +707,6 @@ export async function runPrivateLocalService(
         return context.json(
           mount(
             selected,
-            input.fungiMcp,
             createLocalUiAttachment(
               selected.sessionId,
               input.uiAttachmentLifetime,
@@ -701,7 +725,6 @@ export async function runPrivateLocalService(
         return context.json(
           mount(
             selected,
-            input.fungiMcp,
             createLocalUiAttachment(
               selected.sessionId,
               input.uiAttachmentLifetime,
@@ -718,7 +741,7 @@ export async function runPrivateLocalService(
       try {
         return context.json({
           diagnostics: diagnostics.getStatus(),
-          selected: mount(selected, input.fungiMcp, undefined),
+          selected: mount(selected, undefined),
           snapshot: await selected.session.read({
             limit: input.limit,
             includeSandboxFailures: true,

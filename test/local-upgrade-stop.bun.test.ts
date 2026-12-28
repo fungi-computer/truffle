@@ -6,7 +6,10 @@ import { afterEach, expect, it } from "bun:test";
 import { sleep, spawn, type Subprocess } from "bun";
 import { z } from "zod";
 import { createPrivateLocalServiceManager } from "../src/private-local-service.js";
-import { upgradeLocalHome } from "../src/local-upgrade.js";
+import {
+  formatLocalUpgradeNotice,
+  upgradeLocalHome,
+} from "../src/local-upgrade.js";
 import { acquireServiceOwnerLease } from "../src/private-local-service-lease.js";
 import {
   assertNoUntrackedServiceOwner,
@@ -164,4 +167,47 @@ it("does not stop the current service on every invocation of a markerless home",
   ).toEqual({ kind: "current" });
   expect(child.exitCode).toBeNull();
   expect((await readServiceRegistration(directory))?.kind).toBe("current");
+});
+
+it("starts the replacement for a service it stopped, so open windows are not stranded", async () => {
+  home = await mkdtemp(join(tmpdir(), "fungi-upgrade-start-"));
+  const directory = await serviceDirectory(join(home, ".fungi", "service"));
+  const record = join(directory, "service.json");
+  await writeFile(
+    record,
+    JSON.stringify({
+      protocol: privateLocalServiceProtocol - 1,
+      version: "9".repeat(64),
+      serviceId: "a".repeat(32),
+      pid: 999_999,
+      baseUrl: "http://127.0.0.1:1",
+      startedAt: new Date().toISOString(),
+    }),
+  );
+  const newsPath = join(home, "whats-new.json");
+  await writeFile(newsPath, JSON.stringify({ release: "0.4.1", lines: [] }));
+  const calls: string[] = [];
+
+  const outcome = await upgradeLocalHome({
+    home,
+    newsPath,
+    spore: "0.3.1",
+    installedClientBuildId: () => Promise.resolve(privateLocalServiceVersion()),
+    untrackedOwnerGuard: () => Promise.resolve(),
+    stopService: async () => {
+      calls.push("stop");
+      await rm(record);
+      return { kind: "stopped", endedCommands: 0 };
+    },
+    startService: () => {
+      calls.push("start");
+      return Promise.resolve();
+    },
+  });
+
+  expect(calls).toEqual(["stop", "start"]);
+  if (outcome.kind !== "upgraded") throw new Error("upgrade did not complete");
+  expect(formatLocalUpgradeNotice(outcome.report)).toContain(
+    "Started the new one. Restart any open Fungi window.",
+  );
 });

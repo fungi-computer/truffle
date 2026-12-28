@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { computerMadeRoomCloseCode } from "@fungi.computer/agar/computer-contracts";
 import {
   extractWWWAuthenticateParams,
@@ -175,6 +176,35 @@ async function refusal(
 }
 
 /**
+ * The saved login's access token. A cancelled caller is released at once with
+ * the signal's reason; a refresh already under way still finishes and is saved,
+ * because cutting it off could lose the rotated refresh token.
+ */
+async function accessToken(
+  endpoint: URL,
+  options: ReturnType<typeof withCredentials>,
+  rejectedAccess?: string,
+): Promise<string> {
+  const { signal, ...account } = options;
+  const access = () =>
+    freshFungiAccess(
+      endpoint,
+      rejectedAccess === undefined ? account : { ...account, rejectedAccess },
+    );
+  if (signal === undefined) return await access();
+  signal.throwIfAborted();
+  const cancelled = Promise.withResolvers<never>();
+  const listener = addAbortListener(signal, () => {
+    cancelled.reject(signal.reason);
+  });
+  try {
+    return await Promise.race([access(), cancelled.promise]);
+  } finally {
+    listener[Symbol.dispose]();
+  }
+}
+
+/**
  * Run `request` with the saved login's bearer token. A 401 refreshes only the
  * refused token and retries once, as the MCP transport does.
  */
@@ -183,13 +213,11 @@ async function authorized(
   options: ReturnType<typeof withCredentials>,
   request: (token: string) => Promise<Response>,
 ): Promise<Response> {
-  const token = await freshFungiAccess(endpoint, options);
+  const token = await accessToken(endpoint, options);
   const first = await request(token);
   if (first.status !== 401) return first;
   await first.body?.cancel();
-  return await request(
-    await freshFungiAccess(endpoint, { ...options, rejectedAccess: token }),
-  );
+  return await request(await accessToken(endpoint, options, token));
 }
 
 /** Ask the Hub for a short-lived certificate for `publicKey` on one Computer. */
@@ -241,7 +269,7 @@ export async function pipePrivateComputerSsh(
   const options = withCredentials(input);
   const { endpoint, url } = route(rawEndpoint, computerId, "ssh");
   options.signal?.throwIfAborted();
-  const token = await freshFungiAccess(endpoint, options);
+  const token = await accessToken(endpoint, options);
   const socket = (input.socket ?? defaultSocket)(url, {
     Authorization: `Bearer ${token}`,
   });

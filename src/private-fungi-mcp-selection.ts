@@ -54,22 +54,3 @@ export function readFungiMcpSelection(
         : fungiMcpAccountAuth(endpoint, options),
   };
 }
-
-export function sameFungiMcpConnection(
-  left: PrivateFungiMcpConnectionOptions | undefined,
-  right: PrivateFungiMcpConnectionOptions,
-): boolean {
-  return (
-    left?.endpoint.href === right.endpoint.href &&
-    left.authentication === right.authentication
-  );
-}
-
-export class FungiMcpSelectionConflict extends Error {
-  constructor() {
-    super(
-      "This Local Agent already has a different Fungi MCP connection; stop the Local service before changing it",
-    );
-    this.name = "FungiMcpSelectionConflict";
-  }
-}

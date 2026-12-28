@@ -86,7 +86,12 @@ export function stageNativeForHost(
 export type SandboxCommand = Readonly<{
   executable: string;
   args: readonly string[];
-  environment: Readonly<{ TMPDIR: string; SSH_AUTH_SOCK?: string }>;
+  environment: Readonly<{
+    TMPDIR: string;
+    SSH_AUTH_SOCK?: string;
+    /** Darwin only: Linux passes it to bwrap as an argument. */
+    FUNGI_SANDBOX?: string;
+  }>;
   /** Linux only: feed these verified bytes to fd3; never inherit arbitrary fds. */
   seccompFilter?: Uint8Array;
 }>;
@@ -304,6 +309,12 @@ export function establishLocalSandbox(
           let environment: SandboxCommand["environment"] = {
             TMPDIR: environmentTmp,
           };
+          // bwrap sets this itself; Seatbelt passes the environment through.
+          if (platform === "darwin")
+            environment = {
+              TMPDIR: environmentTmp,
+              FUNGI_SANDBOX: input.mode,
+            };
           if (platform === "linux" && profile.sshAgentSocket !== undefined)
             environment = {
               TMPDIR: environmentTmp,

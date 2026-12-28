@@ -1,5 +1,34 @@
 # @fungi.computer/truffle
 
+## 0.31.0
+
+### Minor Changes
+
+- Changes since 0.30.12:
+
+  - fix(spore): restart a slow service instead of timing out at five seconds
+  - fix(truffle): release a cancelled ssh open while the sign-in is read or
+    refreshed
+  - fix(spore): name the sandbox only when a command runs in one
+  - fix(spore): wait for a reload in progress before switching a folder's Team
+  - fix(spore): start the replacement service after an upgrade stops one
+  - fix(spore): name the hidden sign-in for commands that need the service
+  - fix(spore): say when no Team pays, bound Team changes and retry a broken
+    wake
+  - fix(spore): make fungi team apply only the Team and name the payer last
+  - fix(spore): name the hidden sign-in for any refused read
+  - feat(spore): connect a folder to a Team with fungi team
+  - fix(spore): let sandboxed commands answer instead of failing on hidden
+    folders
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/shiitake@0.33.6
+  - @fungi.computer/nacre@0.22.5
+  - @fungi.computer/shiitake-extensions@0.20.5
+  - @fungi.computer/zookeeper@0.2.14
+
 ## 0.30.12
 
 ### Patch Changes

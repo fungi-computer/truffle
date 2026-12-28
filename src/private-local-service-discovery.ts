@@ -1,4 +1,3 @@
-import { fungiMcpSelectionSchema } from "./private-fungi-mcp-selection-schema.js";
 import { localUiAttachmentLifetimeSchema } from "./private-local-ui-attachment.js";
 import { privateLocalExecPathSchema } from "./private-local-exec-path.js";
 import {
@@ -12,6 +11,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import {
+  assertFolderNotCovered,
+  folderRefusal,
+} from "./private-sandbox-hidden.js";
 import { homedir } from "node:os";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
@@ -32,7 +35,7 @@ export { sandboxStatusSchema } from "./private-local-sandbox.js";
  * questions (`serviceUpdateAddress`) must keep working across a bump, and the
  * upgrade proof must start from the last release before it.
  */
-export const privateLocalServiceProtocol = 7;
+export const privateLocalServiceProtocol = 8;
 
 /** This build's identity: the packed CLI's content hash, or `source` for a source run. */
 export function privateLocalServiceVersion(): string {
@@ -109,7 +112,6 @@ export const selectionSchema = z.strictObject({
   mode: localPermissionModeSchema.optional(),
   databasePath: z.string().min(1).optional(),
   sessionId: z.string().min(1).optional(),
-  fungiMcp: fungiMcpSelectionSchema.optional(),
 });
 export const sessionCreationSchema = z.strictObject({
   uiAttachmentLifetime: localUiAttachmentLifetimeSchema.optional(),
@@ -118,7 +120,6 @@ export const sessionCreationSchema = z.strictObject({
   mode: localPermissionModeSchema.optional(),
   databasePath: z.string().min(1),
   requestId: z.string().min(1),
-  fungiMcp: fungiMcpSelectionSchema.optional(),
 });
 export const sessionInspectionSchema = selectionSchema
   .omit({ clientPath: true, uiAttachmentLifetime: true })
@@ -211,8 +212,13 @@ export function serviceDirectoryPath(directory?: string): string {
 }
 export async function serviceDirectory(directory?: string): Promise<string> {
   const path = serviceDirectoryPath(directory);
-  await mkdir(path, { recursive: true, mode: 0o700 });
-  await chmod(path, 0o700);
+  await assertFolderNotCovered(path);
+  try {
+    await mkdir(path, { recursive: true, mode: 0o700 });
+    await chmod(path, 0o700);
+  } catch (cause) {
+    throw folderRefusal(path, cause) ?? cause;
+  }
   return realpath(path);
 }
 export const recordPath = (directory: string) =>
@@ -226,9 +232,11 @@ export async function readServiceRegistration(
   try {
     text = await readFile(recordPath(directory), "utf8");
   } catch (cause) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") {
+      await assertFolderNotCovered(directory);
       return undefined;
-    throw cause;
+    }
+    throw folderRefusal(recordPath(directory), cause) ?? cause;
   }
   let json: unknown;
   try {

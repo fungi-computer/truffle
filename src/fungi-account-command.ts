@@ -77,6 +77,8 @@ export async function runFungiAccountCommand(
         : `${text}\n`,
     );
   };
+  // Read before any action, so a hidden sign-in is named as such.
+  const status = await readFungiAccountStatus(owner);
   if (command.action === "use-team") {
     await switchFungiAccountTeam(command.teamId, owner);
     const team = (await readFungiAccountStatus(owner))?.team;
@@ -86,7 +88,6 @@ export async function runFungiAccountCommand(
     );
     return;
   }
-  const status = await readFungiAccountStatus(owner);
   if (status === undefined) {
     emit(
       { signedIn: false },

@@ -1,7 +1,7 @@
 import { it, expect } from "bun:test";
 import assert from "node:assert/strict";
 import { serve, sleep } from "bun";
-import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -34,6 +34,7 @@ it("reload preserves PID and Session, captures PATH per turn, adds MCP, and keep
   const inFlight = Promise.withResolvers<undefined>();
   const release = Promise.withResolvers<undefined>();
   const remoteCalls: string[] = [];
+  const teamPaths = new Set<string>();
   const handler = createMcpHandler(() => {
     const server = new McpServer({ name: "reload-fixture", version: "1.0.0" });
     server.registerTool(
@@ -50,7 +51,9 @@ it("reload preserves PID and Session, captures PATH per turn, adds MCP, and keep
     hostname: "127.0.0.1",
     port: 0,
     fetch: async (request) => {
-      if (new URL(request.url).pathname === "/gate") {
+      const { pathname } = new URL(request.url);
+      if (pathname.startsWith("/api/teams/")) teamPaths.add(pathname);
+      if (pathname === "/gate") {
         inFlight.resolve(undefined);
         await release.promise;
         return new Response("released");
@@ -70,15 +73,18 @@ it("reload preserves PID and Session, captures PATH per turn, adds MCP, and keep
       },
     }),
   );
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      join(import.meta.dir, "fixtures/reload-service.ts"),
-      directory,
-      new URL("/gate", server.url).href,
-    ],
-    { env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" },
-  );
+  const startService = (...extra: string[]) =>
+    Bun.spawn(
+      [
+        process.execPath,
+        join(import.meta.dir, "fixtures/reload-service.ts"),
+        directory,
+        new URL("/gate", server.url).href,
+        ...extra,
+      ],
+      { env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" },
+    );
+  let child = startService();
   const output = new Response(child.stdout).text();
   const errors = new Response(child.stderr).text();
   const manager = createPrivateLocalServiceManager({
@@ -139,6 +145,44 @@ it("reload preserves PID and Session, captures PATH per turn, adds MCP, and keep
     expect(JSON.stringify(third)).toContain(nextPath);
     expect(remoteCalls).toEqual(["reload probe", "reload probe"]);
     expect(await manager.status()).toEqual(status);
+
+    // Switch Team, twice before any turn, then restart the service: the Agent
+    // stays on the newest Team.
+    for (const team of ["first", "switched"]) {
+      await writeFile(
+        configFile,
+        JSON.stringify({
+          endpoint: new URL(`/api/teams/${team}/mcp`, server.url).href,
+        }),
+      );
+      // The Team-only apply, on the real host.
+      expect(await reloader.folderTeams(project, { apply: true })).toEqual([
+        new URL(`/api/teams/${team}/mcp`, server.url).href,
+      ]);
+    }
+    const { databasePath, sessionId } = connection;
+    await connection.close();
+    connection = undefined;
+    child.kill("SIGTERM");
+    await child.exited;
+    expect(
+      await readFile(join(directory, "owners.json"), "utf8"),
+    ).not.toContain("/api/teams/");
+    teamPaths.clear();
+    child = startService("restarted");
+    let restarted = await manager.status();
+    for (let attempt = 0; restarted === undefined && attempt < 300; attempt++) {
+      await sleep(20);
+      restarted = await manager.status();
+    }
+    connection = await manager.connect({
+      invocationRoot: project,
+      databasePath,
+      sessionId,
+    });
+    await connection.session.send("fourth", { requestId: "fourth" });
+    await completed(connection.session, 4);
+    expect([...teamPaths]).toEqual(["/api/teams/switched/mcp"]);
   } finally {
     release.resolve(undefined);
     await connection?.close();

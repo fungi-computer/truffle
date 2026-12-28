@@ -876,6 +876,37 @@ describe("private Local service listener", () => {
     }
   });
 
+  it("refuses an oversized reload or Team change", async () => {
+    const root = await syntheticProject("fungi-service-body-limit-");
+    const directory = await serviceDirectory(join(root, "service"));
+    let running: Promise<void> | undefined;
+    let prefix: string | undefined;
+    try {
+      running = runPrivateLocalService(directory, () =>
+        Promise.reject(new Error("must not open")),
+      );
+      for (let attempt = 0; attempt < 100 && prefix === undefined; attempt++) {
+        const record = await readServiceRecord(directory);
+        if (record !== undefined)
+          prefix = `${record.baseUrl}/service/${record.serviceId}`;
+        else await sleep(10);
+      }
+      assert(prefix !== undefined, "Local service did not start");
+      for (const route of ["team", "reload"]) {
+        const response = await fetch(`${prefix}/${route}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ invocationRoot: "x".repeat(33 * 1024) }),
+        });
+        expect(response.status).toBe(413);
+      }
+    } finally {
+      if (prefix !== undefined) stopInProcessService(directory);
+      await running;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("cleans listener discovery and ownership after an idle owner drain rejects", async () => {
     const root = await realpath(await syntheticProject("fungi-idle-drain-"));
     const databasePath = join(root, "agent.sqlite");
@@ -985,6 +1016,11 @@ describe("private Local service listener", () => {
     const fungiMcp = {
       endpoint: "https://hub.test/api/teams/selected/mcp",
     };
+    await mkdir(join(root, ".fungi"), { recursive: true });
+    await writeFile(
+      join(root, ".fungi", "team-mcp.json"),
+      JSON.stringify(fungiMcp),
+    );
     const closing = Promise.withResolvers<undefined>();
     const sessionPaths = new Map<string, string>();
     const fixtureSnapshot: SessionSnapshot = {
@@ -1134,7 +1170,6 @@ describe("private Local service listener", () => {
           clientPath: "/usr/bin:/bin",
           databasePath: join(root, "agent.sqlite"),
           requestId: "listener-session-create-1",
-          fungiMcp,
         }),
       });
       expect(created.status).toBe(200);
@@ -1155,18 +1190,9 @@ describe("private Local service listener", () => {
         directory,
         executionPath: "/usr/bin:/bin",
       });
-      await assert.rejects(
-        manager.connect({
-          invocationRoot: root,
-          sessionId: "main",
-          fungiMcp: { ...fungiMcp, endpoint: "https://other.test/mcp" },
-        }),
-        /different Fungi MCP connection/u,
-      );
       const same = await manager.connect({
         invocationRoot: root,
         sessionId: "main",
-        fungiMcp,
       });
       expect(await same.effectiveModel()).toEqual(
         await fixtureEffectiveModel("main", new AbortController().signal),

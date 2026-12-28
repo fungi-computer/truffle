@@ -4,12 +4,14 @@ import {
   type PendingDetach,
 } from "./private-fungi-pending-logouts.js";
 import { FungiSignInRequiredError } from "./private-fungi-auth-error.js";
+import { folderRefusal, SandboxHidden } from "./private-sandbox-hidden.js";
 import {
   createServer,
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
 import { randomBytes } from "node:crypto";
+import { readdir } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { spawn, spawnSync } from "node:child_process";
 import process from "node:process";
@@ -474,8 +476,6 @@ export function privateFungiAccountOAuthProvider(
           refresh: value.refresh_token,
           expires: Date.now() + (value.expires_in ?? 0) * 1_000,
           tokens: jsonValue(tokens),
-          team: undefined,
-          teamCount: undefined,
         },
         credentialPath,
       );
@@ -567,6 +567,8 @@ export type PrivateFungiAccountLoginOptions = {
   ) => Promise<boolean>;
   /** Choose a current membership when the account has several Teams. */
   chooseTeam?: (teams: readonly FungiAccountTeam[]) => Promise<string>;
+  /** Leave a first payer unchosen; the caller names it afterwards. */
+  deferPayer?: boolean;
   signal?: AbortSignal;
   /** The maintained OAuth fetch seam. */
   fetch?: FetchLike;
@@ -821,12 +823,61 @@ export type FungiAccountStatus = {
   teamCount?: number;
 };
 
+/**
+ * macOS refuses the read inside its sandbox. Linux covers the credential folder with an empty
+ * private one, which would otherwise read as "not signed in".
+ */
+async function readVisibleCredential(
+  path: string,
+): Promise<SavedCredential | undefined> {
+  let saved: SavedCredential | undefined;
+  try {
+    saved = await readCredential(path);
+  } catch (cause) {
+    throw folderRefusal(path, cause) ?? cause;
+  }
+  if (saved === undefined && process.env.FUNGI_SANDBOX !== undefined) {
+    const covered = await readdir(dirname(path)).then(
+      (names) => names.length === 0,
+      () => false,
+    );
+    if (covered) throw new SandboxHidden();
+  }
+  return saved;
+}
+
+const grantedTokensSchema = z.looseObject({ scope: z.string() });
+
+/**
+ * The saved sign-in as a command that needs every current scope sees it. A
+ * login whose grant is older or unrecorded is not current: sign in again,
+ * by device code if that is how it signed in.
+ */
+export async function readFungiSignIn(
+  input: { configRoot?: PrivateLocalConfigRoot; credentialPath?: string } = {},
+): Promise<
+  Readonly<{ issuer: string | undefined; current: boolean; device: boolean }>
+> {
+  const options = captureFungiAccountOptions(input);
+  const saved = await readVisibleCredential(options.credentialPath);
+  const granted = grantedTokensSchema.safeParse(saved?.tokens);
+  const scopes = new Set(granted.success ? granted.data.scope.split(" ") : []);
+  return {
+    issuer: saved?.issuer,
+    device: saved?.clientId === deviceClientId,
+    current:
+      saved?.issuer !== undefined &&
+      saved.access !== "" &&
+      localScopes.split(" ").every((scope) => scopes.has(scope)),
+  };
+}
+
 /** Non-secret status of the shared Fungi account. */
 export async function readFungiAccountStatus(
   input: { configRoot?: PrivateLocalConfigRoot; credentialPath?: string } = {},
 ): Promise<FungiAccountStatus | undefined> {
   const options = captureFungiAccountOptions(input);
-  const saved = await readCredential(options.credentialPath);
+  const saved = await readVisibleCredential(options.credentialPath);
   if (saved?.issuer === undefined || saved.access === "") return undefined;
   const status: FungiAccountStatus = {
     issuer: saved.issuer,
@@ -1620,13 +1671,16 @@ async function accountTeams(
     if (cursor !== null) url.searchParams.set("cursor", cursor);
     const response = await fungiAccountFetch(issuer, options)(url, {
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
+      signal:
+        options.signal === undefined
+          ? AbortSignal.timeout(30_000)
+          : AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]),
     });
+    if (response.status === 401 || response.status === 403)
+      throw new FungiSignInRequiredError();
     if (!response.ok)
       throw new Error(
-        response.status === 401 || response.status === 403
-          ? "Sign in to Fungi again to choose a Team"
-          : "Fungi is unreachable or could not list your Teams. Retry.",
+        `Fungi could not list your Teams (the Hub answered ${String(response.status)}). Retry.`,
       );
     const data = teamPageSchema.parse(await response.json());
     teams.push(...data.items);
@@ -1669,6 +1723,26 @@ async function chooseFungiAccountTeam(
     throw new Error(
       `Create or join a Team at ${issuer} before using Fungi models`,
     );
+  // Signing in again never moves the payer while you are still its member.
+  const saved = await readCredential(options.credentialPath);
+  if (saved?.team !== undefined) {
+    const kept = teams.find((team) => team.teamId === saved.team?.teamId);
+    if (kept !== undefined) {
+      await saveSelectedTeam(
+        issuer,
+        kept,
+        teams.length,
+        options.credentialPath,
+      );
+      return;
+    }
+    await updateCredential(
+      { team: undefined, teamCount: undefined },
+      options.credentialPath,
+    );
+  }
+  // `fungi team` names the payer only once its Team has answered.
+  if (options.deferPayer === true) return;
   const selectedId =
     teams.length === 1 ? teams[0]?.teamId : await options.chooseTeam?.(teams);
   const team = teams.find((candidate) => candidate.teamId === selectedId);
@@ -1684,6 +1758,7 @@ export async function switchFungiAccountTeam(
     configRoot?: PrivateLocalConfigRoot;
     credentialPath?: string;
     fetch?: FetchLike;
+    signal?: AbortSignal;
   } = {},
 ): Promise<void> {
   const options = captureFungiAccountOptions(input);
@@ -1713,6 +1788,7 @@ export async function readFungiAccountTeams(
     configRoot?: PrivateLocalConfigRoot;
     credentialPath?: string;
     fetch?: FetchLike;
+    signal?: AbortSignal;
   } = {},
 ): Promise<FungiAccountTeams> {
   const options = captureFungiAccountOptions(input);

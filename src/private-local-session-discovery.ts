@@ -461,7 +461,6 @@ export function projectPrivateLocalSessionDiscovery(
               invocationRoot: discovered.root,
               databasePath,
               sessionId,
-              fungiMcp: resumeRequest?.fungiMcp,
               mode: resumeRequest?.mode,
             },
             resumeRequest,

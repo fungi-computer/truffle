@@ -1,5 +1,4 @@
 import { identifyLocalServiceProcess } from "./private-local-process-identity.js";
-import { FungiMcpSelectionConflict } from "./private-fungi-mcp-selection.js";
 import { createLocalFailureLogger } from "./log-event.js";
 import { createPrivateLocalScheduleCapability } from "./private-local-schedule-client.js";
 export type { PrivateLocalScheduleCapability } from "./private-local-schedule-client.js";
@@ -169,7 +168,9 @@ async function rejectSelectionConflict(response: Response): Promise<never> {
       .success
   )
     throw new Error("Local service sent an unreadable Agent selection");
-  throw new FungiMcpSelectionConflict();
+  throw new Error(
+    "Local service refused this request with an unreadable reason",
+  );
 }
 /** The listener's body for a failure it did not expect. */
 const serviceFailureSchema = z.object({
@@ -829,13 +830,6 @@ export function createPrivateLocalServiceManager(
       ) => {
         if (isClosing()) throw new Error("Local service connection is closed");
         rebindRequest.signal?.throwIfAborted();
-        // A healthy probe does not guarantee that selection will answer.
-        // Bound each attempt independently of the pane's lifetime.
-        const deadline = AbortSignal.timeout(5_000);
-        const signal =
-          rebindRequest.signal === undefined
-            ? deadline
-            : AbortSignal.any([rebindRequest.signal, deadline]);
         let ready = await status();
         if (ready === undefined) {
           // Only the lifetime lease distinguishes busy from gone. A restart is
@@ -846,21 +840,32 @@ export function createPrivateLocalServiceManager(
           try {
             // The existing startup lock arbitrates other windows and a racing
             // fungi stop. It reuses any owner that appeared since the probe.
-            ready = await start({ signal });
+            ready = await start({ signal: rebindRequest.signal });
           } catch (cause) {
-            if (signal.aborted || cause instanceof LocalServiceUpdated)
+            if (
+              rebindRequest.signal?.aborted ||
+              cause instanceof LocalServiceUpdated
+            )
               throw cause;
             throw new LocalServiceRestartFailed(cause);
           }
         }
         accept(ready);
+        // A healthy probe does not guarantee that selection will answer. Bound
+        // each selection independently of the pane's lifetime. A start is not
+        // under this bound: the service has its own startup bound, and a
+        // loaded machine takes longer than this to start one.
+        const deadline = AbortSignal.timeout(5_000);
+        const signal =
+          rebindRequest.signal === undefined
+            ? deadline
+            : AbortSignal.any([rebindRequest.signal, deadline]);
         const again = await postSelection(
           "select",
           {
             invocationRoot: input.invocationRoot,
             databasePath: selected.databasePath,
             sessionId: selected.sessionId,
-            fungiMcp: input.fungiMcp,
             uiAttachmentLifetime: input.uiAttachmentLifetime,
           },
           ready,
@@ -1092,6 +1097,32 @@ export function createPrivateLocalServiceManager(
           `Configuration reload failed (${String(response.status)})`,
         );
       return result.message;
+    },
+    async folderTeams(invocationRoot, request) {
+      const service = await status();
+      if (service === undefined) return [];
+      const timeout = AbortSignal.timeout(30_000);
+      const response = await fetch(
+        `${service.baseUrl}/service/${service.serviceId}/team`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ invocationRoot, apply: request.apply }),
+          redirect: "error",
+          signal:
+            request.signal === undefined
+              ? timeout
+              : AbortSignal.any([request.signal, timeout]),
+        },
+      );
+      const result = z
+        .union([
+          z.strictObject({ teams: z.array(z.string().nullable()) }),
+          z.strictObject({ error: z.string() }),
+        ])
+        .parse(await response.json());
+      if ("error" in result) throw new Error(result.error);
+      return result.teams;
     },
     async stop(expectedServiceId, request) {
       const directory = await serviceDirectory(selectedDirectory);

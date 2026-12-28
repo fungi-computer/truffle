@@ -1,4 +1,3 @@
-import type { PrivateFungiMcpSelection } from "./private-fungi-mcp-selection-schema.js";
 import type { AuthInteraction } from "@earendil-works/pi-ai";
 import type { PrivateLocalAuthRequest } from "./private-local-auth-rpc.js";
 import type { LocalAuthResult } from "./auth-cli.js";
@@ -48,7 +47,6 @@ export type PrivateLocalServiceSelection = Readonly<{
   mode?: LocalPermissionMode | undefined;
   databasePath?: string | undefined;
   sessionId?: string | undefined;
-  fungiMcp?: PrivateFungiMcpSelection | undefined;
 }>;
 
 export type PrivateLocalSessionCreation = Readonly<{
@@ -58,7 +56,6 @@ export type PrivateLocalSessionCreation = Readonly<{
   mode?: LocalPermissionMode | undefined;
   databasePath: string;
   requestId: string;
-  fungiMcp?: PrivateFungiMcpSelection | undefined;
 }>;
 
 export type PrivateLocalServiceRequestOptions = Readonly<{
@@ -140,7 +137,6 @@ export type PrivateLocalSessionChoice = Readonly<{
   /** Reopen this saved store through the persistent service connection. */
   resume: (
     options?: PrivateLocalServiceRequestOptions & {
-      fungiMcp?: PrivateFungiMcpSelection | undefined;
       mode?: LocalPermissionMode | undefined;
     },
   ) => Promise<PrivateLocalServiceConnection>;
@@ -180,6 +176,14 @@ export type PrivateLocalServiceManager = Readonly<{
   prepareUpdate: () => Promise<Readonly<{ kind: "idle" | "busy" }>>;
   schedules: (invocationRoot: string) => PrivateLocalScheduleCapability;
   reload: (invocationRoot: string) => Promise<string>;
+  /**
+   * The Team address each open Agent of a folder uses from its next turn;
+   * `apply` first gives them the one in the folder's file.
+   */
+  folderTeams: (
+    invocationRoot: string,
+    request: Readonly<{ apply: boolean; signal?: AbortSignal | undefined }>,
+  ) => Promise<readonly (string | null)[]>;
   /** Throws `LocalServiceUpdated` when a live service speaks another protocol. */
   status: () => Promise<PrivateLocalServiceStatus | undefined>;
   /**

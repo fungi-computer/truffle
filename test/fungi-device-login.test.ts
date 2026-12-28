@@ -11,6 +11,8 @@ import { createPrivateCredentialStore } from "../src/private-file-credential-sto
 import {
   privateFungiAccountOAuthProvider,
   createFungiAccountOAuth,
+  readFungiAccountStatus,
+  readFungiSignIn,
   signInFungiAccountWithDeviceCode,
   type FungiDeviceCode,
 } from "../src/private-fungi-account.js";
@@ -49,6 +51,7 @@ type TokenAnswer = {
         refresh_token: string;
         token_type: string;
         expires_in: number;
+        scope?: string;
       };
 };
 
@@ -59,6 +62,7 @@ function deviceHub(
     verificationOrigin?: string;
     userId?: string;
     interval?: number;
+    teams?: () => readonly { teamId: string; handle: string; name: string }[];
     expiresIn?: number;
   } = {},
 ) {
@@ -108,7 +112,9 @@ function deviceHub(
     if (url.pathname === "/api/v1/teams")
       return Response.json({
         kind: "accepted",
-        items: [{ teamId: "team-1", handle: "one", name: "One" }],
+        items: options.teams?.() ?? [
+          { teamId: "team-1", handle: "one", name: "One" },
+        ],
         nextCursor: null,
       });
     return new Response("not found", { status: 404 });
@@ -495,4 +501,50 @@ it("device endpoint refusals keep their status and OAuth cause behind plain word
       await createPrivateCredentialStore(credentialPath).read("fungi"),
     ).toBeUndefined();
   }
+});
+
+it("keeps the saved payer on a new sign-in while you are still its member", async () => {
+  const one = { teamId: "team-1", handle: "one", name: "One" };
+  const two = { teamId: "team-2", handle: "two", name: "Two" };
+  let teams = [one, two];
+  let asked = 0;
+  const signIn = async (scope: string | undefined) => {
+    const answers: TokenAnswer[] = [];
+    const fake = deviceHub(answers, { teams: () => teams });
+    const { approved } = fake;
+    if (scope !== undefined && "access_token" in approved.body)
+      approved.body = { ...approved.body, scope };
+    answers.push(approved);
+    await signInFungiAccountWithDeviceCode(hub, {
+      credentialPath,
+      fetch: fake.fetch,
+      showDeviceCode: () => undefined,
+      chooseTeam: (choices) => {
+        asked += 1;
+        return Promise.resolve(choices.at(-1)?.teamId ?? "");
+      },
+    });
+    return (await readFungiAccountStatus({ credentialPath }))?.team?.teamId;
+  };
+  expect(await signIn(undefined)).toBe("team-2");
+  // A grant that names no scopes is not current: fungi team signs in again.
+  expect(await readFungiSignIn({ credentialPath })).toEqual({
+    issuer: hub,
+    current: false,
+    device: true,
+  });
+  expect(
+    await signIn(
+      "openid profile email offline_access models:invoke agents:use computer:execute git:tracker billing:read",
+    ),
+  ).toBe("team-2");
+  expect(asked).toBe(1);
+  expect(await readFungiSignIn({ credentialPath })).toEqual({
+    issuer: hub,
+    current: true,
+    device: true,
+  });
+  teams = [one, { teamId: "team-3", handle: "three", name: "Three" }];
+  expect(await signIn(undefined)).toBe("team-3");
+  expect(asked).toBe(2);
 });

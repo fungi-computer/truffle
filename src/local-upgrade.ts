@@ -177,6 +177,9 @@ export type LocalUpgradeOptions = Readonly<{
   spore: string;
   /** Tests may supply the same bounded stop contract as the real manager. */
   stopService?: PrivateLocalServiceManager["stop"];
+  /** Replaces a service this upgrade stopped; open windows are waiting on it. */
+  startService?: () => Promise<void>;
+  onStartFailure?: (cause: unknown) => void;
   /** Override only for an isolated proof of the installed-client identity. */
   installedClientBuildId?: () => Promise<string | undefined>;
   /** Tests may start a service right after the real guard has passed. */
@@ -204,6 +207,7 @@ export type LocalUpgradeReport = Readonly<{
   from: PriorInstall;
   to: string;
   service: "stopped" | "killed" | "absent";
+  replacement: "started" | "failed" | "none";
   archive: string | undefined;
   archived: readonly ArchivedArtifact[];
   whatsNew: readonly string[];
@@ -413,8 +417,33 @@ export async function upgradeLocalFolder(
   }
 }
 
-/** Upgrade → service startup → extensions owner: this lock is always first. */
+/**
+ * Upgrade, then start the replacement for a service the upgrade stopped. The
+ * start runs after the upgrade lock is released.
+ */
 export async function upgradeLocalHome(
+  options: LocalUpgradeOptions,
+): Promise<LocalUpgradeOutcome> {
+  const outcome = await upgradeHome(options);
+  if (
+    outcome.kind !== "upgraded" ||
+    outcome.report.service === "absent" ||
+    options.startService === undefined
+  )
+    return outcome;
+  // The upgrade is already recorded: a failed start is reported in the notice.
+  let replacement: "started" | "failed" = "started";
+  try {
+    await options.startService();
+  } catch (cause) {
+    replacement = "failed";
+    options.onStartFailure?.(cause);
+  }
+  return { kind: "upgraded", report: { ...outcome.report, replacement } };
+}
+
+/** Upgrade → service startup → extensions owner: this lock is always first. */
+async function upgradeHome(
   options: LocalUpgradeOptions,
 ): Promise<LocalUpgradeOutcome> {
   const home = options.home ?? homedir();
@@ -550,6 +579,7 @@ export async function upgradeLocalHome(
         from: prior,
         to: news.release,
         service,
+        replacement: "none",
         archive: archived.length > 0 || existingArchive ? archive : undefined,
         archived,
         whatsNew: news.lines,
@@ -574,6 +604,10 @@ export function formatLocalUpgradeNotice(
     lines.push("Stopped the old Fungi service.");
   if (report.service === "killed")
     lines.push("Stopped the old Fungi service after its exit deadline.");
+  if (report.replacement === "started")
+    lines.push("Started the new one. Restart any open Fungi window.");
+  if (report.replacement === "failed")
+    lines.push("The new one did not start. Run fungi to start it.");
   lines.push(...archiveLines(report));
   const news = report.whatsNew.slice(0, 3);
   if (news.length > 0)

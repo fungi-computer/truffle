@@ -219,6 +219,20 @@ function selectComputer(
   return computer;
 }
 
+/** One authenticated Team call: how many Computers the Team has. */
+export async function countPrivateTeamComputers(
+  rawEndpoint: string,
+  input: Options = {},
+): Promise<number> {
+  const options = {
+    ...input,
+    credentialPath:
+      input.credentialPath ?? capturePrivateLocalConfigRoot().credentialPath,
+  };
+  return (await directory(fungiMcpTeamEndpoint(rawEndpoint).endpoint, options))
+    .length;
+}
+
 /** Team directory and real runtime liveness, using Local's existing authenticated MCP transport. */
 export async function listPrivateTeamComputers(
   rawEndpoint: string,

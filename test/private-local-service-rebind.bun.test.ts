@@ -230,6 +230,27 @@ describe("a Local service connection across a service restart", () => {
       }
     });
   });
+  // A loaded machine starts a service slower than a selection may take.
+  it("restarts a service that is slow to start, whose startup has its own bound", async () => {
+    await withProject(async (project, manager, _directory, options) => {
+      const connection = await manager.connect({ invocationRoot: project });
+      try {
+        await manager.stop();
+        options.executable = join(project, "slow-bun");
+        await writeFile(
+          options.executable,
+          `#!/bin/sh\nsleep 6\nexec "${process.execPath}" --config=/dev/null --no-env-file "$@"\n`,
+          { mode: 0o700 },
+        );
+        expect((await connection.rebind({ restart: true })).kind).toBe(
+          "rebound",
+        );
+      } finally {
+        await connection.close();
+      }
+    });
+  });
+
   it("preserves the real spawn failure as the typed restart error cause", async () => {
     await withProject(async (project, manager, _directory, options) => {
       const connection = await manager.connect({ invocationRoot: project });

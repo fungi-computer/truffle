@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import type { FetchLike } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { privateFungiAccountOAuthProvider } from "../src/private-fungi-account.js";
+import { createPrivateCredentialStore } from "../src/private-file-credential-store.js";
 import {
   mintPrivateComputerSshCertificate,
   pipePrivateComputerSsh,
@@ -260,7 +261,7 @@ it("pipes raw bytes between the streams and the Hub's SSH socket, authenticated 
       { input, output },
       { credentialPath, socket: fake.factory },
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect.poll(() => fake.created.length).toBe(1);
     expect(fake.created).toEqual([
       {
         url: new URL(sshUrl),
@@ -323,11 +324,98 @@ it("says why the Hub refused an SSH connection that never opened", async () => {
       { input: new PassThrough(), output: new PassThrough() },
       { credentialPath, socket: fake.factory, fetch },
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect.poll(() => fake.created.length).toBe(1);
     fake.error();
     // The socket also closes after a refused handshake; the cause still wins.
     fake.close();
     await expect(piped).rejects.toThrow("You can't open SSH on this Computer.");
+  } finally {
+    await cleanup();
+  }
+});
+
+it("lets go of an SSH open cancelled during the sign-in refresh, and still saves the new login", async () => {
+  const { credentialPath, cleanup } = await signedIn();
+  try {
+    const store = createPrivateCredentialStore(credentialPath);
+    await store.modify("fungi", (saved) =>
+      Promise.resolve(
+        saved?.type === "oauth" ? { ...saved, expires: 0 } : undefined,
+      ),
+    );
+    const refreshing = Promise.withResolvers<undefined>();
+    const answered = Promise.withResolvers<undefined>();
+    const fetch: FetchLike = async (input, init) => {
+      const { pathname } = new URL(input);
+      if (pathname.startsWith("/.well-known/oauth-protected-resource"))
+        return Response.json({
+          resource: "https://hub.test/api/teams",
+          authorization_servers: ["https://hub.test/api/auth"],
+        });
+      if (pathname.startsWith("/.well-known/oauth-authorization-server"))
+        return Response.json({
+          issuer: "https://hub.test/api/auth",
+          authorization_endpoint: "https://hub.test/api/auth/oauth2/authorize",
+          token_endpoint: "https://hub.test/api/auth/oauth2/token",
+          response_types_supported: ["code"],
+          code_challenge_methods_supported: ["S256"],
+        });
+      expect(pathname).toBe("/api/auth/oauth2/token");
+      refreshing.resolve(undefined);
+      await answered.promise;
+      // A real fetch drops an answer its caller's signal already ended.
+      init?.signal?.throwIfAborted();
+      return Response.json({
+        access_token: "rotated-access",
+        refresh_token: "rotated-refresh",
+        token_type: "Bearer",
+        expires_in: 3600,
+      });
+    };
+    const fake = fakeSocket();
+    const controller = new AbortController();
+    const outcome = pipePrivateComputerSsh(
+      endpoint,
+      "computer 1",
+      { input: new PassThrough(), output: new PassThrough() },
+      {
+        credentialPath,
+        fetch,
+        socket: fake.factory,
+        signal: controller.signal,
+      },
+    ).then(
+      () => "opened",
+      (cause: unknown) => cause,
+    );
+    await refreshing.promise;
+    controller.abort();
+    // Released while the Hub has not answered the refresh yet.
+    await expect(outcome).resolves.toMatchObject({ name: "AbortError" });
+    expect(fake.created).toEqual([]);
+    answered.resolve(undefined);
+    await expect
+      .poll(() => store.read("fungi"))
+      .toMatchObject({ refresh: "rotated-refresh" });
+  } finally {
+    await cleanup();
+  }
+});
+
+it("opens no socket for an SSH open cancelled while the saved login is read", async () => {
+  const { credentialPath, cleanup } = await signedIn();
+  try {
+    const fake = fakeSocket();
+    const controller = new AbortController();
+    const piped = pipePrivateComputerSsh(
+      endpoint,
+      "computer 1",
+      { input: new PassThrough(), output: new PassThrough() },
+      { credentialPath, socket: fake.factory, signal: controller.signal },
+    );
+    controller.abort();
+    await expect(piped).rejects.toMatchObject({ name: "AbortError" });
+    expect(fake.created).toEqual([]);
   } finally {
     await cleanup();
   }

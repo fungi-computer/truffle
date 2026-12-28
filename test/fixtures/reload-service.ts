@@ -9,8 +9,8 @@ import { runPrivateLocalService } from "../../src/private-local-service-listener
 import { serviceDirectory } from "../../src/private-local-service-discovery.js";
 import { openPrivateLocalRuntimeHost } from "../../dist/private-local-runtime-host.js";
 
-const [directory, gate] = z
-  .tuple([z.string(), z.url()])
+const [directory, gate, restarted] = z
+  .tuple([z.string(), z.url(), z.literal("restarted").optional()])
   .parse(process.argv.slice(2));
 const faux = fauxProvider({
   provider: "reload-fixture",
@@ -23,7 +23,11 @@ const tool = (code: string) =>
   fauxAssistantMessage(fauxToolCall("execute", { code }), {
     stopReason: "toolUse",
   });
-faux.setResponses([
+const afterRestart = [
+  tool(remoteCode),
+  fauxAssistantMessage("fourth complete"),
+];
+const fromStart = [
   async () => {
     await fetch(gate);
     return tool(pathCode);
@@ -35,7 +39,8 @@ faux.setResponses([
   tool(pathCode),
   tool(remoteCode),
   fauxAssistantMessage("third complete"),
-]);
+];
+faux.setResponses(restarted === undefined ? fromStart : afterRestart);
 const models = createModels();
 models.setProvider(faux.provider);
 await runPrivateLocalService(await serviceDirectory(directory), (options) =>

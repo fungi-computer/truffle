@@ -46,6 +46,7 @@ it("advertises terminal login and lists project Sessions through Local discovery
         throw new Error("Unexpected schedule capability");
       },
       reload: unused,
+      folderTeams: unused,
       status: unused,
       start: unused,
       createSession: unused,

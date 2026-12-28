@@ -43,6 +43,8 @@ it("passes Read-only through the darwin admission path, never Workspace roots", 
     expect(
       command.args.filter((arg) => /^WRITABLE_ROOT_\d+=/u.test(arg)),
     ).toEqual([`WRITABLE_ROOT_0=${temporaryDirectory}`]);
+    // A refused command tells a sandbox from a permission fault by this.
+    expect(command.environment).toMatchObject({ FUNGI_SANDBOX: "read-only" });
     expect(command.args.filter((arg) => /^HIDDEN_\d+=/u.test(arg))).toEqual([
       `HIDDEN_0=${join(home, ".config", "fungi")}`,
       `HIDDEN_1=${join(home, ".fungi", "service")}`,

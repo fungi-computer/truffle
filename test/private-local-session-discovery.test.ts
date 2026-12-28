@@ -266,13 +266,8 @@ describe("private local session discovery", () => {
       { sessionId: "session_fresh", title: "new conversation" },
       { sessionId: "main", title: "older main" },
     ]);
-    const fungiMcp = {
-      endpoint: "https://hub.test/api/teams/selected/mcp",
-    };
-    await discovered.sessions[0]?.resume({ fungiMcp });
+    await discovered.sessions[0]?.resume();
     await discovered.sessions[1]?.resume();
-    expect(selections[0]?.fungiMcp).toEqual(fungiMcp);
-    expect(selections[1]?.fungiMcp).toBeUndefined();
     expect(selections.map(({ sessionId }) => sessionId)).toEqual([
       "session_fresh",
       "main",

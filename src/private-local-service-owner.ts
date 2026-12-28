@@ -33,10 +33,7 @@ import { AdmissionGate } from "./private-local-admission-gate.js";
 import {
   readFungiMcpSelection,
   readProjectFungiMcpSelection,
-  sameFungiMcpConnection,
-  FungiMcpSelectionConflict,
 } from "./private-fungi-mcp-selection.js";
-import type { PrivateFungiMcpConnectionOptions } from "./private-fungi-mcp-connection.js";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -158,7 +155,6 @@ export type OpenLocalServiceRuntime = (
 
 type LocalServiceOwner = Readonly<{
   runtime: LocalServiceRuntime;
-  fungiMcp: PrivateFungiMcpConnectionOptions | undefined;
 }>;
 
 /** An open Agent runtime and the release of this one use of it. */
@@ -204,12 +200,18 @@ async function liveReplyRecipient(
 }
 
 // Reopen inputs only. Credentials remain with Local's account custodian.
-const recoveryOwnerSchema = selectionSchema
-  .omit({ clientPath: true, sessionId: true, uiAttachmentLifetime: true })
-  .extend({
-    databasePath: z.string().min(1),
-    wakeAt: z.number().optional(),
-  });
+/**
+ * A hint for restart, not a contract with a client: fields this build does not
+ * know, such as an older record's Team address, are dropped, never applied.
+ */
+const recoveryOwnerSchema = z.object(
+  selectionSchema
+    .omit({ clientPath: true, sessionId: true, uiAttachmentLifetime: true })
+    .extend({
+      databasePath: z.string().min(1),
+      wakeAt: z.number().optional(),
+    }).shape,
+);
 const decodeRecoveryFile = Schema.decodeUnknownResult(
   Schema.fromJsonString(Schema.Array(Schema.Unknown)),
 );
@@ -238,6 +240,14 @@ type RecoveryLoad =
       kind: "disabled";
       error: LocalRecoveryPersistenceDisabled;
     }>;
+
+/** The folder's Team file is broken; the Agent it belongs to is not. */
+class FolderTeamUnreadable extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "FolderTeamUnreadable";
+  }
+}
 
 /** One service owns each store, independently of how many clients select it. */
 export function createLocalServiceOwners(
@@ -307,6 +317,7 @@ export function createLocalServiceOwners(
           wakes.delete(entry.databasePath);
           void ownerFor(entry).catch((cause: unknown) => {
             logEvent("service-owner.wake", cause);
+            retryWhenRepaired(entry, cause);
           });
         }
         scheduleWakes();
@@ -314,6 +325,18 @@ export function createLocalServiceOwners(
       Math.min(2_147_483_647, Math.max(0, earliest - Date.now())),
     );
     wakeTimer.unref();
+  }
+  /** A broken folder file is repairable: try its due Agent again later. */
+  function retryWhenRepaired(
+    entry: z.infer<typeof recoveryOwnerSchema>,
+    cause: unknown,
+  ) {
+    if (!(cause instanceof FolderTeamUnreadable)) return;
+    wakes.set(entry.databasePath, {
+      ...entry,
+      wakeAt: Date.now() + idleSweepMs,
+    });
+    scheduleWakes();
   }
   let loadingRecovery: Promise<RecoveryLoad> | undefined;
   let saving = Promise.resolve();
@@ -443,15 +466,26 @@ export function createLocalServiceOwners(
   });
   type Configuration = Readonly<{
     load: Awaited<ReturnType<LocalExtensions["captureAgent"]>>;
-    mcp: ReadonlyMap<
-      string,
-      Awaited<ReturnType<typeof readProjectFungiMcpSelection>>
-    >;
     clientPath: string;
   }>;
   let configuration: Configuration | undefined;
   let reloading: Promise<void> | undefined;
   const pendingReload = () => reloading;
+
+  /** The folder's file is the only source of an Agent's Team, read per open. */
+  async function folderTeam(invocationRoot: string) {
+    try {
+      const selected = await readProjectFungiMcpSelection(invocationRoot);
+      return selected === undefined
+        ? undefined
+        : readFungiMcpSelection(selected, {
+            configRoot,
+            credentialPath: configRoot.credentialPath,
+          });
+    } catch (cause) {
+      throw new FolderTeamUnreadable(cause);
+    }
+  }
 
   async function loadConfiguration(
     captured: Configuration,
@@ -465,51 +499,33 @@ export function createLocalServiceOwners(
           .map(({ extensionId, error }) => `${extensionId}: ${error.message}`)
           .join("\n"),
       );
-    const selected = captured.mcp.has(invocationRoot)
-      ? captured.mcp.get(invocationRoot)
-      : await readProjectFungiMcpSelection(invocationRoot);
     return {
       installed,
-      fungiMcp:
-        selected === undefined
-          ? undefined
-          : readFungiMcpSelection(selected, {
-              configRoot,
-              credentialPath: configRoot.credentialPath,
-            }),
+      fungiMcp: await folderTeam(invocationRoot),
       clientPath: captured.clientPath,
     };
   }
 
-  function reload(invocationRoot: string, clientPath: string) {
+  type Staged = Awaited<ReturnType<LocalServiceRuntime["prepareReload"]>>;
+
+  /** One configuration change at a time: every Agent accepts it, or none does. */
+  function changeConfiguration(
+    stage: (
+      runtime: LocalServiceRuntime,
+      root: string,
+    ) => Promise<Staged> | undefined,
+    accept: () => void,
+    prepare: () => Promise<void>,
+  ) {
     if (reloading !== undefined)
       return Promise.reject(
         new Error("A configuration reload is already in progress"),
       );
     const operation = (async () => {
       ensureRunning();
-      const path = parsePrivateLocalExecPath(clientPath);
       await Promise.all(pendingOpenings);
-      const projects = new Set([
-        ...roots.values(),
-        await realpath(invocationRoot),
-      ]);
-      const selections = new Map<
-        string,
-        Awaited<ReturnType<typeof readProjectFungiMcpSelection>>
-      >();
-      for (const project of projects)
-        selections.set(project, await readProjectFungiMcpSelection(project));
-      const candidate: Configuration = {
-        load: await localExtensions({
-          home: configRoot.home,
-        }).captureAgent(),
-        mcp: selections,
-        clientPath: path,
-      };
-      const prepared: Awaited<
-        ReturnType<LocalServiceRuntime["prepareReload"]>
-      >[] = [];
+      await prepare();
+      const prepared: Staged[] = [];
       const releases: (() => void)[] = [];
       try {
         for (const pending of new Set(owners.values())) {
@@ -518,19 +534,12 @@ export function createLocalServiceOwners(
           const root = roots.get(runtime.databasePath);
           if (root === undefined)
             throw new Error("Agent configuration root is unavailable");
-          prepared.push(
-            await runtime.prepareReload(
-              await loadConfiguration(
-                candidate,
-                root,
-                dirname(runtime.databasePath),
-              ),
-            ),
-          );
+          const staged = stage(runtime, root);
+          if (staged !== undefined) prepared.push(await staged);
         }
         ensureRunning();
         for (const staged of prepared) staged.commit();
-        configuration = candidate;
+        accept();
       } catch (cause) {
         const discarded = await Promise.allSettled(
           prepared.map((staged) => staged.discard()),
@@ -558,6 +567,88 @@ export function createLocalServiceOwners(
       reloading = undefined;
     });
   }
+
+  async function stageChange(
+    runtime: LocalServiceRuntime,
+    change: Parameters<LocalServiceRuntime["prepareReload"]>[0],
+  ): Promise<Staged> {
+    const staged = await runtime.prepareReload(change);
+    return {
+      discard: staged.discard,
+      commit: () => {
+        staged.commit();
+        teams.set(runtime, change.fungiMcp?.endpoint.href);
+      },
+    };
+  }
+
+  async function reload(invocationRoot: string, clientPath: string) {
+    let candidate: Configuration | undefined;
+    await changeConfiguration(
+      (runtime, root) =>
+        candidate === undefined
+          ? undefined
+          : loadConfiguration(
+              candidate,
+              root,
+              dirname(runtime.databasePath),
+            ).then((next) => stageChange(runtime, next)),
+      () => {
+        configuration = candidate;
+      },
+      async () => {
+        const path = parsePrivateLocalExecPath(clientPath);
+        // Refuse an unreadable file even when no Agent of this folder is open.
+        await folderTeam(await realpath(invocationRoot));
+        candidate = {
+          load: await localExtensions({
+            home: configRoot.home,
+          }).captureAgent(),
+          clientPath: path,
+        };
+      },
+    );
+  }
+
+  /**
+   * Give one folder's open Agents the Team in its file, from their next turn.
+   * Extensions, PATH and every other folder's Agents stay as they are.
+   */
+  async function applyTeam(invocationRoot: string) {
+    const folder = await realpath(invocationRoot);
+    let fungiMcp: Awaited<ReturnType<typeof folderTeam>>;
+    // Another folder switching at the same moment is waited for, not refused.
+    // Past the bound, the change below is refused as a reload is.
+    const deadline = Date.now() + 20_000;
+    while (reloading !== undefined && Date.now() < deadline)
+      await Promise.race([
+        Promise.allSettled([reloading]),
+        delay(deadline - Date.now(), undefined, { ref: false }),
+      ]);
+    await changeConfiguration(
+      (runtime, root) =>
+        root === folder ? stageChange(runtime, { fungiMcp }) : undefined,
+      () => undefined,
+      async () => {
+        fungiMcp = await folderTeam(folder);
+      },
+    );
+  }
+
+  /** The Team each open Agent of one folder uses from its next turn. */
+  async function openTeams(invocationRoot: string) {
+    const folder = await realpath(invocationRoot);
+    await Promise.allSettled(pendingOpenings);
+    const used: (string | null)[] = [];
+    for (const pending of new Set(owners.values())) {
+      const { runtime } = await pending;
+      if (roots.get(runtime.databasePath) === folder)
+        used.push(teams.get(runtime) ?? null);
+    }
+    return used;
+  }
+  /** The Team address each open Agent uses from its next turn. */
+  const teams = new WeakMap<LocalServiceRuntime, string | undefined>();
   const gates = new Map<string, AdmissionGate>();
   const opening = new Map<Promise<LocalServiceOwner>, string>();
   const pendingOpenings = new Set<Promise<LocalServiceOwner>>();
@@ -636,8 +727,6 @@ export function createLocalServiceOwners(
           invocationRoot,
           databasePath: owner.runtime.databasePath,
         };
-        if (owner.fungiMcp !== undefined)
-          reference.fungiMcp = { endpoint: owner.fungiMcp.endpoint.href };
         recovery.set(owner.runtime.databasePath, reference);
         await saveRecovery();
       }
@@ -786,7 +875,7 @@ export function createLocalServiceOwners(
   async function serve(
     selection: Pick<
       PrivateLocalServiceSelection,
-      "invocationRoot" | "databasePath" | "fungiMcp"
+      "invocationRoot" | "databasePath"
     >,
     request: Request,
     attachment?: LocalUiAttachment,
@@ -860,7 +949,7 @@ export function createLocalServiceOwners(
   async function effectiveModel(
     selection: Pick<
       PrivateLocalServiceSelection,
-      "invocationRoot" | "databasePath" | "fungiMcp"
+      "invocationRoot" | "databasePath"
     >,
     sessionId: string,
     signal: AbortSignal,
@@ -876,7 +965,7 @@ export function createLocalServiceOwners(
   async function sandboxStatus(
     selection: Pick<
       PrivateLocalServiceSelection,
-      "invocationRoot" | "databasePath" | "fungiMcp"
+      "invocationRoot" | "databasePath"
     >,
     signal: AbortSignal,
   ) {
@@ -1062,6 +1151,40 @@ export function createLocalServiceOwners(
     return stores[0];
   }
 
+  /** After a reload the captured configuration reads the folder's Team itself. */
+  async function openAgent(
+    invocationRoot: string,
+    options: Parameters<OpenLocalServiceRuntime>[0],
+  ) {
+    const captured = configuration;
+    let team: string | undefined;
+    let runtime: LocalServiceRuntime;
+    if (captured !== undefined) {
+      // Refuse here, where the cause keeps its kind.
+      await folderTeam(invocationRoot);
+      runtime = await openRuntime({
+        ...options,
+        configuration: async (store) => {
+          const loaded = await loadConfiguration(
+            captured,
+            invocationRoot,
+            store,
+          );
+          team = loaded.fungiMcp?.endpoint.href;
+          return loaded;
+        },
+      });
+    } else {
+      const fungiMcp = await folderTeam(invocationRoot);
+      team = fungiMcp?.endpoint.href;
+      runtime = await openRuntime(
+        fungiMcp === undefined ? options : { ...options, fungiMcp },
+      );
+    }
+    teams.set(runtime, team);
+    return { runtime };
+  }
+
   async function ownerFor(selection: PrivateLocalServiceSelection) {
     while (pendingReload() !== undefined) await pendingReload();
     ensureRunning();
@@ -1095,14 +1218,6 @@ export function createLocalServiceOwners(
           );
       }
     }
-    const fungiMcp =
-      selection.fungiMcp === undefined
-        ? undefined
-        : readFungiMcpSelection(selection.fungiMcp, {
-            configRoot,
-            credentialPath: configRoot.credentialPath,
-          });
-    ensureRunning();
     // A new project selection shares its in-flight owner; explicit resume keys the store.
     const key =
       databasePath === undefined
@@ -1143,28 +1258,14 @@ export function createLocalServiceOwners(
         options = { ...options, onModelStreamRecord };
       if (serviceNative !== undefined)
         options = { ...options, native: serviceNative() };
-      if (fungiMcp !== undefined) options = { ...options, fungiMcp };
-      const captured = configuration;
-      if (captured !== undefined)
-        options = {
-          ...options,
-          configuration: (store) =>
-            loadConfiguration(captured, invocationRoot, store),
-        };
       pending = trackOpening(
-        openRuntime(options).then((runtime) => ({ runtime, fungiMcp })),
+        openAgent(invocationRoot, options),
         invocationRoot,
         key,
       );
     }
     const owner = await pending;
     ensureRunning();
-    if (
-      configuration === undefined &&
-      fungiMcp !== undefined &&
-      !sameFungiMcpConnection(owner.fungiMcp, fungiMcp)
-    )
-      throw new FungiMcpSelectionConflict();
     return { runtime: owner.runtime, openingHere };
   }
 
@@ -1771,18 +1872,8 @@ export function createLocalServiceOwners(
                 modelId: model.modelId,
                 reasoning: model.reasoning,
               };
-            const captured = configuration;
-            if (captured !== undefined)
-              options = {
-                ...options,
-                configuration: (store) =>
-                  loadConfiguration(captured, invocationRoot, store),
-              };
             pending = trackOpening(
-              openRuntime(options).then((runtime) => ({
-                runtime,
-                fungiMcp: undefined,
-              })),
+              openAgent(invocationRoot, options),
               invocationRoot,
               key,
             );
@@ -2027,7 +2118,12 @@ export function createLocalServiceOwners(
         logEvent("service-owner.restore-entry", cause);
         // A good owner may already have replaced another stale reference to
         // this store. Prune only the failing reference, never that live owner.
-        if (recovery.get(selection.databasePath) === selection)
+        // A broken folder file is repairable: its Agent's queued work is not.
+        retryWhenRepaired(selection, cause);
+        if (
+          !(cause instanceof FolderTeamUnreadable) &&
+          recovery.get(selection.databasePath) === selection
+        )
           recovery.delete(selection.databasePath);
       }
     }
@@ -2324,6 +2420,8 @@ export function createLocalServiceOwners(
     restore,
     close,
     reload,
+    applyTeam,
+    openTeams,
     unfinishedOwners: () => [
       ...(reloading === undefined ? [] : ["configuration reload"]),
       ...opening.values(),

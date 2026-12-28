@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { fixtureCapabilities } from "./fixtures/session-capabilities.js";
@@ -42,6 +43,14 @@ import {
   fixtureMailControls,
   fixtureModelControls,
 } from "./fixtures/effective-model.js";
+
+async function saveFolderTeam(root: string, endpoint: string) {
+  await mkdir(join(root, ".fungi"), { recursive: true });
+  await writeFile(
+    join(root, ".fungi", "team-mcp.json"),
+    JSON.stringify({ endpoint }),
+  );
+}
 
 describe("persistent Local service owners", () => {
   it.each([
@@ -708,7 +717,7 @@ describe("persistent Local service owners", () => {
     await expect(owners.select(selection)).rejects.toThrow("stopping");
   });
 
-  it("captures one hosted connection across clients and rejects explicit retargeting", async () => {
+  it("reads the folder file when it opens an Agent, not from the client", async () => {
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "fungi-service-mcp-")),
     );
@@ -739,33 +748,19 @@ describe("persistent Local service owners", () => {
       });
     });
     const base = { invocationRoot: root, databasePath, sessionId: "main" };
-    const fungiMcp = {
-      endpoint: "https://hub.test/api/teams/selected/mcp",
-    };
+    const selected = "https://hub.test/api/teams/selected/mcp";
+    const switched = "https://hub.test/api/teams/other/mcp";
     try {
-      await Promise.all([
-        owners.select({ ...base, fungiMcp }),
-        owners.select({ ...base, fungiMcp }),
-      ]);
-      await owners.select({ ...base, sessionId: "other" });
-      await owners.createSession({ ...base, requestId: "mcp-new", fungiMcp });
+      await saveFolderTeam(root, selected);
+      await Promise.all([owners.select(base), owners.select(base)]);
+      await owners.createSession({ ...base, requestId: "mcp-new" });
       expect(captured).toHaveLength(1);
-      expect(captured[0]?.fungiMcp?.endpoint.href).toBe(fungiMcp.endpoint);
+      expect(captured[0]?.fungiMcp?.endpoint.href).toBe(selected);
       expect(captured[0]?.fungiMcp?.authProvider).toBeDefined();
-      await expect(
-        owners.select({
-          ...base,
-          fungiMcp: {
-            ...fungiMcp,
-            endpoint: "https://hub.test/api/teams/other/mcp",
-          },
-        }),
-      ).rejects.toThrow("different Fungi MCP connection");
-      const sameEndpoint = await owners.select({ ...base, fungiMcp });
-      expect(sameEndpoint.session.address).toBe("session:main");
+      // An open Agent keeps its Team until a reload; the next open reads anew.
+      await saveFolderTeam(root, switched);
       await owners.select(base);
       expect(captured).toHaveLength(1);
-      expect(captured[0]?.fungiMcp?.authProvider).toBeDefined();
       const other = await owners.select({
         invocationRoot: root,
         databasePath: otherDatabasePath,
@@ -773,7 +768,180 @@ describe("persistent Local service owners", () => {
       });
       expect(other.databasePath).toBe(await realpath(otherDatabasePath));
       expect(captured).toHaveLength(2);
-      expect(captured[1]?.fungiMcp).toBeUndefined();
+      expect(captured[1]?.fungiMcp?.endpoint.href).toBe(switched);
+    } finally {
+      await owners.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("restores an older record's Agent on the folder's Team, not its address", async () => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "fungi-service-mcp-restore-")),
+    );
+    const databasePath = join(root, "agent.sqlite");
+    await writeFile(databasePath, "fixture");
+    await saveFolderTeam(root, "https://hub.test/api/teams/new/mcp");
+    const recovery = join(root, "service");
+    await mkdir(recovery);
+    await writeFile(
+      join(recovery, "owners.json"),
+      JSON.stringify([
+        {
+          invocationRoot: root,
+          databasePath,
+          fungiMcp: { endpoint: "https://hub.test/api/teams/old/mcp" },
+        },
+      ]),
+    );
+    const opened = Promise.withResolvers<string | undefined>();
+    const owners = createLocalServiceOwners((options) => {
+      opened.resolve(options.fungiMcp?.endpoint.href);
+      return Promise.reject(new Error("observed"));
+    }, recovery);
+    try {
+      await owners.restore();
+      expect(await opened.promise).toBe("https://hub.test/api/teams/new/mcp");
+    } finally {
+      await owners.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("changes only one folder's open Agents to its Team, and reports it", async () => {
+    const folders = await Promise.all(
+      ["one", "two"].map(async (name) =>
+        realpath(await mkdtemp(join(tmpdir(), `fungi-team-${name}-`))),
+      ),
+    );
+    const [first = "", second = ""] = folders;
+    const changes: { root: string; change: object }[] = [];
+    let refuse = false;
+    const owners = createLocalServiceOwners((options) => {
+      const databasePath = options.databasePath ?? "";
+      return Promise.resolve({
+        databasePath,
+        agentId: databasePath,
+        capabilities: fixtureCapabilities,
+        listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
+        createSession: () => Promise.resolve("new-session"),
+        deleteSession: () => Promise.resolve(false),
+        extensions: unusedExtensions,
+        name: "fake-agent",
+        bindSessionPath: () => true,
+        effectiveModel: fixtureEffectiveModel,
+        ...fixtureModelControls,
+        ...fixtureMailControls,
+        getSession: (sessionId: string) =>
+          // SAFETY: The fixture observes only Session identity, never Session methods.
+          ({ address: `session:${sessionId}` }) as Session,
+        close: () => Promise.resolve(),
+        prepareReload: (change) => {
+          if (refuse) return Promise.reject(new Error("Agent is closing"));
+          changes.push({ root: dirname(databasePath), change });
+          return Promise.resolve({
+            commit: () => undefined,
+            discard: () => Promise.resolve(),
+          });
+        },
+      });
+    });
+    const at = (team: string) => `https://hub.test/api/teams/${team}/mcp`;
+    try {
+      for (const root of folders) {
+        await saveFolderTeam(root, at("old"));
+        const databasePath = join(root, "agent.sqlite");
+        await writeFile(databasePath, "fixture");
+        await owners.select({
+          invocationRoot: root,
+          databasePath,
+          sessionId: "main",
+        });
+        await saveFolderTeam(root, at("new"));
+      }
+      refuse = true;
+      await expect(owners.applyTeam(first)).rejects.toThrow("Agent is closing");
+      expect(await owners.openTeams(first)).toEqual([at("old")]);
+      refuse = false;
+      await owners.applyTeam(first);
+      expect(changes).toHaveLength(1);
+      expect(changes[0]?.root).toBe(first);
+      // Neither extensions nor PATH travel with a Team change.
+      expect(Object.keys(changes[0]?.change ?? {})).toEqual(["fungiMcp"]);
+      expect(await owners.openTeams(first)).toEqual([at("new")]);
+      expect(await owners.openTeams(second)).toEqual([at("old")]);
+      // Two folders switching at the same moment: the second waits its turn.
+      await Promise.all([owners.applyTeam(first), owners.applyTeam(second)]);
+      expect(await owners.openTeams(second)).toEqual([at("new")]);
+    } finally {
+      await owners.close();
+      for (const root of folders)
+        await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps an Agent's restart record while its folder file is broken", async () => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "fungi-service-mcp-broken-")),
+    );
+    const databasePath = join(root, "agent.sqlite");
+    await writeFile(databasePath, "fixture");
+    await mkdir(join(root, ".fungi"));
+    await writeFile(join(root, ".fungi", "team-mcp.json"), "{broken");
+    const recovery = join(root, "service");
+    await mkdir(recovery);
+    const record = [{ invocationRoot: root, databasePath }];
+    await writeFile(join(recovery, "owners.json"), JSON.stringify(record));
+    const owners = createLocalServiceOwners(
+      () => Promise.reject(new Error("must not open")),
+      recovery,
+    );
+    try {
+      await owners.restore();
+      expect(
+        JSON.parse(await readFile(join(recovery, "owners.json"), "utf8")),
+      ).toEqual(record);
+    } finally {
+      await owners.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("retries a due wake once its folder file is repaired", async () => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "fungi-service-mcp-wake-")),
+    );
+    const databasePath = join(root, "agent.sqlite");
+    await writeFile(databasePath, "fixture");
+    await mkdir(join(root, ".fungi"));
+    await writeFile(join(root, ".fungi", "team-mcp.json"), "{broken");
+    const recovery = join(root, "service");
+    await mkdir(recovery);
+    await writeFile(
+      join(recovery, "owners.json"),
+      JSON.stringify([
+        { invocationRoot: root, databasePath, wakeAt: Date.now() + 50 },
+      ]),
+    );
+    let opens = 0;
+    const owners = createLocalServiceOwners(
+      () => {
+        opens++;
+        return Promise.reject(new Error("observed"));
+      },
+      recovery,
+      undefined,
+      // The retry pace is the service's idle sweep.
+      20,
+    );
+    try {
+      await owners.restore();
+      await sleep(200);
+      expect(opens).toBe(0);
+      await saveFolderTeam(root, "https://hub.test/api/teams/new/mcp");
+      await vi.waitFor(() => {
+        expect(opens).toBe(1);
+      });
     } finally {
       await owners.close();
       await rm(root, { recursive: true, force: true });
@@ -789,22 +957,18 @@ describe("persistent Local service owners", () => {
       opens++;
       return Promise.reject(new Error("must not open"));
     });
-    const select = (endpoint: string) =>
-      owners.select({
-        invocationRoot: root,
-        sessionId: "main",
-        fungiMcp: { endpoint },
-      });
+    const select = async (endpoint: string) => {
+      await saveFolderTeam(root, endpoint);
+      return owners.select({ invocationRoot: root, sessionId: "main" });
+    };
     try {
       await expect(select("https://secret@hub.test/mcp")).rejects.toThrow(
-        "Invalid Fungi MCP connection selection",
+        "team-mcp.json",
       );
       await expect(select("http://hub.test/mcp")).rejects.toThrow(
-        "Invalid Fungi MCP connection selection",
+        "team-mcp.json",
       );
-      await expect(select("not-a-url")).rejects.toThrow(
-        "Invalid Fungi MCP connection selection",
-      );
+      await expect(select("not-a-url")).rejects.toThrow("team-mcp.json");
       expect(opens).toBe(0);
     } finally {
       await owners.close();

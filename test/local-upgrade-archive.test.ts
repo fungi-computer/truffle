@@ -238,6 +238,7 @@ it("does not claim a protocol when the prior installation was unrecorded", () =>
       from: { kind: "unrecorded" },
       to: "0.4.1",
       service: "absent",
+      replacement: "none",
       archive: undefined,
       archived: [],
       whatsNew: [],
