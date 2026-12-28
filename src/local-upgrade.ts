@@ -179,6 +179,8 @@ export type LocalUpgradeOptions = Readonly<{
   stopService?: PrivateLocalServiceManager["stop"];
   /** Override only for an isolated proof of the installed-client identity. */
   installedClientBuildId?: () => Promise<string | undefined>;
+  /** Tests may start a service right after the real guard has passed. */
+  untrackedOwnerGuard?: typeof assertNoUntrackedServiceOwner;
 }>;
 
 /** Invalid news lines are optional; a missing release label is not safe to mark current. */
@@ -501,6 +503,11 @@ export async function upgradeLocalHome(
       if (stopped.kind === "stopped" || stopped.kind === "killed")
         service = stopped.kind;
     }
+    // The guard lets a tracked owner that is still starting pass, so the live
+    // check comes after it.
+    await (options.untrackedOwnerGuard ?? assertNoUntrackedServiceOwner)(
+      directory,
+    );
     if (
       (await readServiceRegistration(directory)) !== undefined ||
       ((await exists(join(directory, "owner.sqlite"))) &&
@@ -509,7 +516,6 @@ export async function upgradeLocalHome(
       throw new Error(
         `A Fungi service still owns ${directory}; no files were archived`,
       );
-    await assertNoUntrackedServiceOwner(directory);
     const archive = join(root, "archive", archiveSlug(prior));
     const incompatible = await surveyIncompatibleLocalHome(home);
     // The installed-registry owner also uses archive/unversioned. Only our

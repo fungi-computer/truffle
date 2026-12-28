@@ -126,6 +126,11 @@ export const sessionInspectionSchema = selectionSchema
     sessionId: z.string().min(1),
     limit: z.number().int().min(1).max(200),
   });
+/**
+ * Set on a selection whose Session keeps another client's PATH. A header, not a
+ * body field: a client that does not know it still reads the answer.
+ */
+export const otherPathKeptHeader = "x-fungi-other-path-kept";
 export const selectedSchema = z.strictObject({
   agentId: z.string().min(1),
   databasePath: z.string().min(1),
@@ -316,15 +321,30 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-/** Legacy owners have no SQLite lease, so their file lock must not be stolen. */
+const hasUnmarkedOwnerLock = async (directory: string) =>
+  (await pathExists(join(directory, "owner.lock"))) &&
+  !(await pathExists(ownerLeaseMarker(directory)));
+
+const untrackedOwner = () =>
+  new Error(
+    "A previous Fungi service may still own this directory. Stop that service before starting Fungi again; its owner lock was not released.",
+  );
+
+/**
+ * Legacy owners have no SQLite lease, so their file lock must not be stolen.
+ * A tracked owner holds its lease from before it makes the lock until after it
+ * removes it, so an unmarked lock beside a live lease is one starting or
+ * stopping.
+ */
 export async function assertNoUntrackedServiceOwner(directory: string) {
+  if (!(await hasUnmarkedOwnerLock(directory))) return;
   if (
-    (await pathExists(join(directory, "owner.lock"))) &&
-    !(await pathExists(ownerLeaseMarker(directory)))
+    (await pathExists(join(directory, "owner.sqlite"))) &&
+    (await serviceOwnerIsLive(directory))
   )
-    throw new Error(
-      "A previous Fungi service may still own this directory. Stop that service before starting Fungi again; its owner lock was not released.",
-    );
+    return;
+  // It may have finished stopping between the two reads.
+  if (await hasUnmarkedOwnerLock(directory)) throw untrackedOwner();
 }
 
 /** Startup and shutdown serialize with the native listener and lifetime owner lock. */
@@ -346,7 +366,8 @@ export async function acquireServiceLock(
   const lockPath = join(directory, "owner.lock");
   let created = false;
   try {
-    await assertNoUntrackedServiceOwner(directory);
+    // The lease is this process's now, so it says nothing about the lock.
+    if (await hasUnmarkedOwnerLock(directory)) throw untrackedOwner();
     // A dead owner can leave a marked directory behind. Its process claim has
     // already been replaced transactionally, without trusting a heartbeat.
     if (await pathExists(ownerLeaseMarker(directory)))

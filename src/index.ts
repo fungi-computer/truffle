@@ -37,6 +37,7 @@ export {
   sandboxFullAccessNotice,
   savedFullAccessIgnoredNotice,
 } from "./private-local-sandbox.js";
+export { otherPathKeptNotice } from "./private-local-exec-path.js";
 export { createPrivateWorkerdSandbox } from "./private-workerd-sandbox.js";
 export {
   signInFungiAccount,
@@ -99,7 +100,6 @@ export {
   createPrivateLocalServiceManager,
   LocalAgentSelectionAmbiguous,
   LocalServiceUnreadableResponse,
-  LocalSessionPathConflict,
   runPrivateLocalWorkerServer,
   type PrivateLocalServiceConnection,
   type PrivateLocalServiceManager,

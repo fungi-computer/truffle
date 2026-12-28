@@ -309,6 +309,60 @@ it("a running service uses a new subscription login on the next turn without res
   }
 });
 
+it("tells a second client with another PATH that the Session keeps the first one's", async () => {
+  const root = await syntheticProject("fungi-service-two-paths-");
+  const directory = await serviceDirectory(join(root, "service"));
+  const models = await openPrivateModels(
+    join(root, ".config/fungi/credentials.json"),
+  );
+  models.setProvider(
+    fauxProvider({
+      provider: "anthropic",
+      models: [{ id: "path-fixture", name: "PATH fixture" }],
+    }).provider,
+  );
+  // A client that finds no service yet starts its own, so wait for this one.
+  const ready = Promise.withResolvers<undefined>();
+  // The real host, so its own PATH rule answers.
+  const running = runPrivateLocalService(
+    directory,
+    (options) =>
+      openPrivateLocalRuntimeHost(
+        { ...options, providerId: "anthropic", modelId: "path-fixture" },
+        models,
+      ),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => {
+      ready.resolve(undefined);
+    },
+  );
+  const client = (executionPath: string) =>
+    createPrivateLocalServiceManager({ directory, executionPath });
+  try {
+    await Promise.race([ready.promise, running]);
+    const first = await client("/toolchain/a:/usr/bin:/bin").connect({
+      invocationRoot: root,
+    });
+    const second = await client("/toolchain/b:/usr/bin:/bin").connect({
+      invocationRoot: root,
+      sessionId: first.sessionId,
+    });
+    assert.equal(first.otherPathKept, false);
+    assert.equal(second.otherPathKept, true);
+    await second.close();
+    await first.close();
+  } finally {
+    stopInProcessService(directory);
+    await running;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 /**
  * `fungi stop` SIGTERMs the service process. These listeners run inside the
  * test process, so stop the one for `directory` through its own handle, which
@@ -1004,10 +1058,8 @@ describe("private Local service listener", () => {
           },
           name: "fake-agent",
           bindSessionPath: (sessionId, path) => {
-            const previous = sessionPaths.get(sessionId);
-            if (previous !== undefined && previous !== path) return false;
-            sessionPaths.set(sessionId, path);
-            return true;
+            if (!sessionPaths.has(sessionId)) sessionPaths.set(sessionId, path);
+            return sessionPaths.get(sessionId) === path;
           },
           close: () => closing.promise,
         });
@@ -1163,10 +1215,13 @@ describe("private Local service listener", () => {
       ).close();
       expect(sessionPaths.get("client-a")).toBe("/toolchain/a:/usr/bin");
       expect(sessionPaths.get("client-b")).toBe("/toolchain/b:/usr/bin");
-      await assert.rejects(
-        secondClient.connect({ invocationRoot: root, sessionId: "client-a" }),
-        /PATH differs for this live session/u,
-      );
+      await (
+        await secondClient.connect({
+          invocationRoot: root,
+          sessionId: "client-a",
+        })
+      ).close();
+      expect(sessionPaths.get("client-a")).toBe("/toolchain/a:/usr/bin");
       const inspected = await manager.inspect({
         invocationRoot: root,
         sessionId: "main",

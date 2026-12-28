@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "bun:test";
@@ -7,7 +7,9 @@ import { sleep, spawn, type Subprocess } from "bun";
 import { z } from "zod";
 import { createPrivateLocalServiceManager } from "../src/private-local-service.js";
 import { upgradeLocalHome } from "../src/local-upgrade.js";
+import { acquireServiceOwnerLease } from "../src/private-local-service-lease.js";
 import {
+  assertNoUntrackedServiceOwner,
   privateLocalServiceVersion,
   privateLocalServiceProtocol,
   readServiceRegistration,
@@ -93,6 +95,36 @@ it("refuses an unprobeable live lease until the operator explicitly stops it", a
   expect(outcome.report.archive).toBeUndefined();
   await child.exited;
   expect(await readServiceRegistration(directory)).toBeUndefined();
+});
+
+it("archives nothing when a service starts just after the older-owner check", async () => {
+  home = await mkdtemp(join(tmpdir(), "fungi-upgrade-starting-"));
+  await serviceDirectory(join(home, ".fungi", "service"));
+  const activations = join(home, ".fungi", "extensions", "activations.json");
+  await mkdir(join(home, ".fungi", "extensions"), { recursive: true });
+  await writeFile(activations, "{");
+  const newsPath = join(home, "whats-new.json");
+  await writeFile(newsPath, JSON.stringify({ release: "0.4.1", lines: [] }));
+  let release: (() => void) | undefined;
+  try {
+    await assert.rejects(
+      upgradeLocalHome({
+        home,
+        newsPath,
+        spore: "0.3.1",
+        untrackedOwnerGuard: async (checked) => {
+          await assertNoUntrackedServiceOwner(checked);
+          // A service takes its lease and makes its lock, not yet marked.
+          release = await acquireServiceOwnerLease(checked);
+          await mkdir(join(checked, "owner.lock"));
+        },
+      }),
+      /still owns .*; no files were archived/u,
+    );
+    expect(await readFile(activations, "utf8")).toBe("{");
+  } finally {
+    release?.();
+  }
 });
 
 it("does not stop the current service on every invocation of a markerless home", async () => {

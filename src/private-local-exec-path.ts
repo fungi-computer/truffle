@@ -35,6 +35,10 @@ export function parsePrivateLocalExecPath(value: string): string {
   return privateLocalExecPathSchema.parse(value);
 }
 
+/** Said when a Session does not use this client's PATH. */
+export const otherPathKeptNotice =
+  "This conversation runs commands with a different PATH from this shell's. Run fungi reload to use this shell's PATH.";
+
 /** Resolve shell-relative client entries before the absolute-only RPC boundary. */
 export function capturePrivateLocalExecPath(
   value: string,

@@ -8,8 +8,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, spyOn } from "bun:test";
 import { serve } from "bun";
 
+import { acquireServiceOwnerLease } from "../src/private-local-service-lease.js";
 import {
   acquireServiceLock,
+  assertNoUntrackedServiceOwner,
   handshake,
   liveServiceStatusSchema,
   privateLocalServiceProtocol,
@@ -99,6 +101,24 @@ describe("private Local service discovery", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it("does not call an owner that is still starting or stopping an older one", async () => {
+    const root = await mkdtemp(join(tmpdir(), "fungi-service-starting-owner-"));
+    try {
+      const directory = await serviceDirectory(join(root, "service"));
+      // A tracked owner between making its lock and marking it.
+      const release = await acquireServiceOwnerLease(directory);
+      await mkdir(join(directory, "owner.lock"));
+      await assertNoUntrackedServiceOwner(directory);
+      release();
+      await assert.rejects(
+        assertNoUntrackedServiceOwner(directory),
+        /its owner lock was not released/u,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("recovers a marked owner lock after its process-held lease is gone", async () => {
     const root = await mkdtemp(join(tmpdir(), "fungi-service-dead-owner-"));
     const lock = join(root, "owner.lock");

@@ -447,7 +447,7 @@ describe("persistent Local service owners", () => {
     }
   });
 
-  it("binds different client PATHs to different sessions on one shared owner", async () => {
+  it("hands each selection's PATH to its Session and lets another PATH in", async () => {
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "fungi-service-paths-")),
     );
@@ -473,10 +473,8 @@ describe("persistent Local service owners", () => {
           ({ address: `session:${sessionId}` }) as Session,
         name: "fake-agent",
         bindSessionPath: (sessionId: string, path: string) => {
-          const previous = paths.get(sessionId);
-          if (previous !== undefined && previous !== path) return false;
-          paths.set(sessionId, path);
-          return true;
+          if (!paths.has(sessionId)) paths.set(sessionId, path);
+          return paths.get(sessionId) === path;
         },
         close: () => Promise.resolve(),
       });
@@ -508,7 +506,74 @@ describe("persistent Local service owners", () => {
           sessionId: "a",
           clientPath: "/toolchain/b:/usr/bin",
         }),
-      ).rejects.toThrow(/PATH.*session/u);
+      ).resolves.toMatchObject({ sessionId: "a", otherPathKept: true });
+    } finally {
+      await owners.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("changes an open Agent's mode only for a request that got its Session", async () => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "fungi-service-mode-order-")),
+    );
+    const databasePath = join(root, "agent.sqlite");
+    writeFreshStore(databasePath, "fixture-agent");
+    const modes: string[] = [];
+    let refused = false;
+    let created = 0;
+    const owners = createLocalServiceOwners(() =>
+      Promise.resolve({
+        databasePath,
+        agentId: "fixture-agent",
+        capabilities: fixtureCapabilities,
+        listSessions: () => Promise.resolve({ sessions: [], next: undefined }),
+        createSession: () => {
+          created += 1;
+          return Promise.reject(new Error("The disk is full."));
+        },
+        deleteSession: () => Promise.resolve(false),
+        extensions: unusedExtensions,
+        effectiveModel: fixtureEffectiveModel,
+        ...fixtureModelControls,
+        ...fixtureMailControls,
+        getSession: (sessionId: string) =>
+          // SAFETY: This fixture observes only the Session address.
+          ({ address: `session:${sessionId}` }) as Session,
+        name: "fake-agent",
+        bindSessionPath: () => true,
+        assertModeReady: () => {
+          if (refused) throw new Error("The sandbox cannot start here.");
+        },
+        setMode: (mode: string) => {
+          modes.push(mode);
+        },
+        close: () => Promise.resolve(),
+      }),
+    );
+    try {
+      const open = { invocationRoot: root, databasePath };
+      await owners.select({ ...open, sessionId: "main" });
+      await expect(
+        owners.createSession({
+          ...open,
+          requestId: "request-1",
+          mode: "workspace",
+        }),
+      ).rejects.toThrow("The disk is full.");
+      expect(modes).toEqual([]);
+      await owners.select({ ...open, sessionId: "main", mode: "workspace" });
+      expect(modes).toEqual(["workspace"]);
+      // A refused mode is refused before a Session is made for it.
+      refused = true;
+      await expect(
+        owners.createSession({
+          ...open,
+          requestId: "request-2",
+          mode: "workspace",
+        }),
+      ).rejects.toThrow("The sandbox cannot start here.");
+      expect(created).toBe(1);
     } finally {
       await owners.close();
       await rm(root, { recursive: true, force: true });

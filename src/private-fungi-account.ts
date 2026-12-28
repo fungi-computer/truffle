@@ -1479,9 +1479,20 @@ export async function signInFungiAccountWithDeviceCode(
     expiresInSeconds: code.expires_in,
   });
   const deadline = Date.now() + code.expires_in * 1_000;
-  let interval = (code.interval ?? 5) * 1_000;
+  const shortest = (code.interval ?? 5) * 1_000;
+  let interval = shortest;
+  let pause = 0;
   for (;;) {
-    await sleep(interval, undefined, { signal: options.signal });
+    let delay = Math.max(interval, pause);
+    const remaining = deadline - Date.now();
+    // Never past the code's expiry: one last poll just before it, if the Hub's
+    // own interval still fits.
+    if (delay >= remaining) {
+      const last = remaining - 1_000;
+      delay = last > 0 && last >= shortest ? last : Math.max(0, remaining);
+    }
+    await sleep(delay, undefined, { signal: options.signal });
+    pause = 0;
     if (Date.now() >= deadline) throw new FungiDeviceCodeExpired();
     const response = await fetchImpl(
       new URL("/api/auth/oauth2/token", endpoint.origin),
@@ -1503,6 +1514,12 @@ export async function signInFungiAccountWithDeviceCode(
         deviceTokenResponse.parse(await response.json()),
       );
       break;
+    }
+    // A limit is a slow_down too: the code stays good until it expires.
+    if (response.status === 429) {
+      interval += 5_000;
+      pause = (Number(response.headers.get("Retry-After")) || 0) * 1_000;
+      continue;
     }
     const failure = await oauthErrorOf(response, options.configRoot);
     if (failure.error === "authorization_pending") continue;

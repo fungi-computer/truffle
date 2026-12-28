@@ -118,6 +118,7 @@ export type LocalServiceRuntime = Pick<
   | "setModel"
   | "setArchived"
   | "setMode"
+  | "assertModeReady"
   | "sandboxStatus"
   | "pendingDelegation"
   | "assertModelReady"
@@ -134,14 +135,6 @@ export type LocalServiceRuntime = Pick<
   | "close"
 >;
 
-export class LocalSessionPathConflict extends Error {
-  override readonly name = "LocalSessionPathConflict";
-  constructor() {
-    super(
-      "PATH differs for this live session; close its clients and restart the Local service before reconnecting from another toolchain",
-    );
-  }
-}
 /**
  * A folder holds several Agent stores and the request chose none of them.
  * The service never picks one for the caller; --agent, --db or the
@@ -757,9 +750,9 @@ export function createLocalServiceOwners(
   /** An open runtime held for one use; a store released meanwhile is reopened. */
   async function acquire(selection: PrivateLocalServiceSelection) {
     for (;;) {
-      const runtime = await ownerFor(selection);
+      const { runtime, openingHere } = await ownerFor(selection);
       if (!released.has(runtime))
-        return { runtime, release: hold(runtime.databasePath) };
+        return { runtime, openingHere, release: hold(runtime.databasePath) };
     }
   }
 
@@ -1172,23 +1165,35 @@ export function createLocalServiceOwners(
       !sameFungiMcpConnection(owner.fungiMcp, fungiMcp)
     )
       throw new FungiMcpSelectionConflict();
-    if (!openingHere && selection.mode !== undefined)
-      owner.runtime.setMode(selection.mode);
-    return owner.runtime;
+    return { runtime: owner.runtime, openingHere };
   }
 
   async function select(
     selection: PrivateLocalServiceSelection,
     createRequestId?: string,
   ) {
-    const { runtime: owner, release } = await acquire(selection);
+    const { runtime: owner, openingHere, release } = await acquire(selection);
     try {
-      return selected(
+      // Refuse a mode before a Session exists that nobody would use. An Agent
+      // this selection opened already has its mode.
+      const mode = openingHere ? undefined : selection.mode;
+      if (mode !== undefined) owner.assertModeReady(mode);
+      const { sessionId, otherPathKept } = await selectedSession(
         owner,
-        await selectedSession(owner, selection, createRequestId),
-        await realpath(selection.invocationRoot),
-        release,
+        selection,
+        createRequestId,
       );
+      // Only a request that got its Session may change the Agent's mode.
+      if (mode !== undefined) owner.setMode(mode);
+      return {
+        ...selected(
+          owner,
+          sessionId,
+          await realpath(selection.invocationRoot),
+          release,
+        ),
+        otherPathKept,
+      };
     } catch (cause) {
       release();
       throw cause;
@@ -1219,12 +1224,10 @@ export function createLocalServiceOwners(
       }
       ensureRunning();
     }
-    if (
+    const otherPathKept =
       selection.clientPath !== undefined &&
-      !owner.bindSessionPath(sessionId, selection.clientPath)
-    )
-      throw new LocalSessionPathConflict();
-    return sessionId;
+      !owner.bindSessionPath(sessionId, selection.clientPath);
+    return { sessionId, otherPathKept };
   }
 
   /**

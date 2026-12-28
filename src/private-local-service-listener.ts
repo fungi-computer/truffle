@@ -63,7 +63,6 @@ import { AgentArchiveRefused } from "@fungi.computer/shiitake/agent-control";
 import {
   createLocalServiceOwners,
   LocalAgentSelectionAmbiguous,
-  LocalSessionPathConflict,
   type OpenLocalServiceRuntime,
 } from "./private-local-service-owner.js";
 import {
@@ -71,6 +70,7 @@ import {
   archiveRequestSchema,
   discoverRequestSchema,
   privateLocalServiceProtocol,
+  otherPathKeptHeader,
   privateLocalServiceVersion,
   recordPath,
   removeOwnedServiceRecord,
@@ -281,11 +281,6 @@ export async function runPrivateLocalService(
           })),
         },
         400,
-      );
-    if (error instanceof LocalSessionPathConflict)
-      return context.json(
-        { code: "session_path_conflict", error: error.message },
-        409,
       );
     if (error instanceof LocalAgentSelectionAmbiguous)
       return context.json(
@@ -683,6 +678,7 @@ export async function runPrivateLocalService(
       const input = sessionCreationSchema.parse(await context.req.json());
       const selected = await owners.createSession(input);
       try {
+        if (selected.otherPathKept) context.header(otherPathKeptHeader, "1");
         return context.json(
           mount(
             selected,
@@ -701,6 +697,7 @@ export async function runPrivateLocalService(
       const input = selectionSchema.parse(await context.req.json());
       const selected = await owners.select(input);
       try {
+        if (selected.otherPathKept) context.header(otherPathKeptHeader, "1");
         return context.json(
           mount(
             selected,

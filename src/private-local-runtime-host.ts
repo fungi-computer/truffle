@@ -367,8 +367,14 @@ export type PrivateLocalRuntimeHost = Readonly<{
     attachment?: LocalUiAttachment,
     inputSource?: InputSource,
   ) => Session;
-  /** A selected Session keeps one client's command PATH while this host is live. */
+  /**
+   * A Session keeps one command PATH while this host is live: its first
+   * client's, or the one the last reload brought. False says this client's
+   * PATH differs and is not used.
+   */
   bindSessionPath: (sessionId: string, path: string) => boolean;
+  /** Refuses a mode this host cannot run, changing nothing. */
+  assertModeReady: (mode: LocalPermissionMode) => void;
   /** Resolve this Session's effective model and nonsecret credential source. */
   effectiveModel: (
     sessionId: string,
@@ -1869,7 +1875,8 @@ export async function openPrivateLocalRuntimeHost(
   let processes: PrivateLocalComputerProcesses | undefined;
   let sandbox: LocalSandboxControls | undefined;
   const sessionPaths = new Map<string, string>();
-  let usesServiceConfiguration = input.configuration !== undefined;
+  /** The PATH every Session runs with once a service configuration names it. */
+  let servicePath: string | undefined;
 
   try {
     lease = acquireNodeStoreLease(paths.sidecarPath);
@@ -2402,6 +2409,10 @@ export async function openPrivateLocalRuntimeHost(
           ),
         );
       };
+    const serviceConfiguration = await input.configuration?.(
+      dirname(paths.databasePath),
+    );
+    servicePath = serviceConfiguration?.clientPath;
     const localTools = await createPrivateLocalTools(
       selectedFolder.absolute,
       input.fungiMcp,
@@ -2409,7 +2420,7 @@ export async function openPrivateLocalRuntimeHost(
       (sessionId) => sessionPaths.get(sessionId),
       dirname(paths.databasePath),
       subagents,
-      await input.configuration?.(dirname(paths.databasePath)),
+      serviceConfiguration,
       configRoot,
       sandboxOwner,
       () => sandboxOwner.status().mode,
@@ -2600,6 +2611,9 @@ export async function openPrivateLocalRuntimeHost(
           )
           .run(mode);
       },
+      assertModeReady: (mode) => {
+        sandboxOwner.assertModeReady(mode);
+      },
       sandboxStatus: () => {
         const status = sandboxOwner.status();
         return savedFullAccessIgnored && status.mode === "workspace"
@@ -2622,9 +2636,9 @@ export async function openPrivateLocalRuntimeHost(
       },
       bindSessionPath: (sessionId, path) => {
         const selected = parsePrivateLocalExecPath(path);
-        if (usesServiceConfiguration) return true;
-        const previous = sessionPaths.get(sessionId);
-        if (previous !== undefined && previous !== selected) return false;
+        if (servicePath !== undefined) return selected === servicePath;
+        const kept = sessionPaths.get(sessionId);
+        if (kept !== undefined) return selected === kept;
         sessionPaths.set(sessionId, selected);
         return true;
       },
@@ -2657,7 +2671,7 @@ export async function openPrivateLocalRuntimeHost(
           discard: prepared.discard,
           commit: () => {
             prepared.commit();
-            usesServiceConfiguration = true;
+            servicePath = configuration.clientPath;
           },
         };
       },

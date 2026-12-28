@@ -93,6 +93,8 @@ export type PrivateLocalServiceConnection = Readonly<{
   agentId: string;
   databasePath: string;
   sessionId: string;
+  /** This Session's commands keep another client's PATH, not this one's. */
+  otherPathKept?: boolean;
   client: SessionAgent;
   session: Session;
   /** Stop this Agent and its made-by descendants without retiring their chats. */

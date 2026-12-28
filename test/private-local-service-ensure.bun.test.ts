@@ -14,12 +14,15 @@ import { z } from "zod";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { sleep, spawn, spawnSync, type Subprocess } from "bun";
+import { serve, sleep, spawn, spawnSync, type Subprocess } from "bun";
 
 import {
   createPrivateLocalServiceManager,
   LocalServiceUpdated,
 } from "../src/private-local-service.js";
+import { acquireServiceOwnerLease } from "../src/private-local-service-lease.js";
+import { localServiceIds } from "../src/private-local-service-ids.js";
+import { readOwnProcessStart } from "../src/private-local-process-identity.js";
 import {
   acquireServiceLock,
   privateLocalServiceProtocol,
@@ -476,6 +479,71 @@ describe("a service.json no protocol wrote", () => {
       );
     } finally {
       await release();
+    }
+  });
+});
+
+describe("a service that holds its lease but has not marked its lock", () => {
+  /** This test process stands in for the starting service. */
+  async function startingService(answersAfter: number) {
+    const release = await acquireServiceOwnerLease(directory);
+    await mkdir(join(directory, "owner.lock"));
+    let asked = 0;
+    const record = {
+      protocol: privateLocalServiceProtocol,
+      version: clientVersion,
+      serviceId: localServiceIds.service.generate(),
+      pid: process.pid,
+      startedAt: await readOwnProcessStart(),
+      baseUrl: "",
+    };
+    const server = serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => {
+        asked += 1;
+        return asked > answersAfter
+          ? Response.json({ ...record, diagnostics: { state: "active" } })
+          : new Response(null, { status: 503 });
+      },
+    });
+    record.baseUrl = server.url.origin;
+    await writeFile(join(directory, "service.json"), JSON.stringify(record));
+    // Any attempt to start a second service fails on this path instead.
+    const client = createPrivateLocalServiceManager({
+      directory,
+      executable: join(home, "no-second-service"),
+      busyServiceWaitMs: 1_000,
+    });
+    const close = async () => {
+      await server.stop(true);
+      await rm(join(directory, "service.json"), { force: true });
+      await rm(join(directory, "owner.lock"), { recursive: true });
+      release();
+    };
+    return { client, close, record };
+  }
+
+  it("is waited for until it answers", async () => {
+    const service = await startingService(3);
+    try {
+      expect(await service.client.start()).toMatchObject({
+        serviceId: service.record.serviceId,
+      });
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("is reported after the limit, and no second service is started", async () => {
+    const service = await startingService(Number.POSITIVE_INFINITY);
+    try {
+      await assert.rejects(
+        service.client.start(),
+        /is running but has not answered for 1 seconds/u,
+      );
+    } finally {
+      await service.close();
     }
   });
 });

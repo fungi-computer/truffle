@@ -10,6 +10,7 @@ export const fixtureModelControls: Pick<
   | "setModel"
   | "setArchived"
   | "setMode"
+  | "assertModeReady"
   | "sandboxStatus"
   | "assertModelReady"
   | "prepareReload"
@@ -20,6 +21,9 @@ export const fixtureModelControls: Pick<
   },
   setMode: () => {
     throw new Error("Unexpected fixture Agent mode write");
+  },
+  assertModeReady: () => {
+    throw new Error("Unexpected fixture Agent mode check");
   },
   sandboxStatus: () => ({ mode: "workspace", available: true }),
   setModel: () =>

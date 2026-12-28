@@ -155,6 +155,10 @@ process.stdout.write(home);`,
     );
     process.env.HOME = b.home;
     host = await opening;
+    // A second client with another PATH joins; commands keep the first one's.
+    const otherPath = "/toolchain/other:/usr/bin:/bin";
+    expect(host.bindSessionPath("main", initialPath)).toBe(true);
+    expect(host.bindSessionPath("main", otherPath)).toBe(false);
     expect(host.bindSessionPath("main", initialPath)).toBe(true);
     const line = (path: string) =>
       JSON.stringify({ home: a.home, path, root: project }) + "\n";
@@ -179,6 +183,8 @@ process.stdout.write(home);`,
       clientPath: reloadedPath,
     });
     prepared.commit();
+    expect(host.bindSessionPath("main", initialPath)).toBe(false);
+    expect(host.bindSessionPath("main", reloadedPath)).toBe(true);
     await prompt(host.session, "after-reload");
     expect(await readFile(join(project, marker), "utf8")).toBe(
       line(initialPath) + line(reloadedPath),

@@ -94,6 +94,9 @@ function owner(name: string, closed: string[]): PrivateLocalRuntimeHost {
     setArchived: () => {
       throw new Error("Unexpected archive write");
     },
+    assertModeReady: () => {
+      throw new Error("Unexpected fixture Agent mode check");
+    },
     setMode: () => {
       throw new Error("Unexpected sandbox requirement write");
     },

@@ -41,6 +41,7 @@ function accessToken(userId: string, loginId: string) {
 /** A token endpoint answer: an RFC 6749 error, or the issued tokens. */
 type TokenAnswer = {
   status: number;
+  headers?: Record<string, string>;
   body:
     | { error: string }
     | {
@@ -58,6 +59,7 @@ function deviceHub(
     verificationOrigin?: string;
     userId?: string;
     interval?: number;
+    expiresIn?: number;
   } = {},
 ) {
   const requests: {
@@ -81,14 +83,17 @@ function deviceHub(
         user_code: "BCDFGHJK",
         verification_uri: page,
         verification_uri_complete: `${page}?user_code=BCDFGHJK`,
-        expires_in: 600,
+        expires_in: options.expiresIn ?? 600,
         interval: options.interval ?? 1,
       });
     }
     if (url.pathname === "/api/auth/oauth2/token") {
       const answer = answers.shift();
       if (answer === undefined) throw new Error("unexpected poll");
-      return Response.json(answer.body, { status: answer.status });
+      return Response.json(answer.body, {
+        status: answer.status,
+        headers: answer.headers ?? {},
+      });
     }
     if (url.pathname === "/api/auth/oauth2/revoke")
       return new Response(null, { status: 200 });
@@ -289,6 +294,63 @@ it("honors the server interval and retains the five-second slow-down for later p
     showDeviceCode: () => undefined,
   });
   expect(waits).toEqual([5_000, 5_000, 10_000, 10_000]);
+});
+
+it("keeps the same code through a limit, waiting as long as the Hub asks", async () => {
+  const waits = pollingClock();
+  const limited = { status: 429, body: { error: "too_many_requests" } };
+  const answers: TokenAnswer[] = [
+    { ...limited, headers: { "Retry-After": "42" } },
+    pending,
+    limited,
+  ];
+  const fake = deviceHub(answers, { interval: 5 });
+  answers.push(fake.approved);
+  await signInFungiAccountWithDeviceCode(hub, {
+    credentialPath,
+    fetch: fake.fetch,
+    showDeviceCode: () => undefined,
+  });
+  expect(waits).toEqual([5_000, 42_000, 10_000, 15_000]);
+  expect(
+    fake.requests.filter(({ path }) => path === "/api/auth/device/code"),
+  ).toHaveLength(1);
+});
+
+it("never waits past the code's expiry as the interval grows", async () => {
+  const waits = pollingClock();
+  const limited = { status: 429, body: { error: "too_many_requests" } };
+  const fake = deviceHub([limited, limited, limited], {
+    interval: 5,
+    expiresIn: 9,
+  });
+  await expect(
+    signInFungiAccountWithDeviceCode(hub, {
+      credentialPath,
+      fetch: fake.fetch,
+      showDeviceCode: () => undefined,
+    }),
+  ).rejects.toThrow("The code expired before it was approved.");
+  expect(waits.reduce((sum, ms) => sum + ms)).toBe(9_000);
+});
+
+it("polls once just before expiry when the Hub asks for longer", async () => {
+  const waits = pollingClock();
+  const answers: TokenAnswer[] = [
+    {
+      status: 429,
+      body: { error: "too_many_requests" },
+      headers: { "Retry-After": "900" },
+    },
+  ];
+  const fake = deviceHub(answers, { interval: 5 });
+  answers.push(fake.approved);
+  await signInFungiAccountWithDeviceCode(hub, {
+    credentialPath,
+    fetch: fake.fetch,
+    showDeviceCode: () => undefined,
+  });
+  expect(waits).toEqual([5_000, 594_000]);
 });
 
 it.each([false, true])(

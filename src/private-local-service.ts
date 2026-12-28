@@ -17,14 +17,8 @@ export { LocalSandboxUnavailable } from "./private-local-containment.js";
 import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
 import { takePendingExtensionArchiveNotices } from "./private-local-extension-archive-notice.js";
 import { agentStopAllResultSchema } from "@fungi.computer/agar/agents";
-import {
-  LocalAgentSelectionAmbiguous,
-  LocalSessionPathConflict,
-} from "./private-local-service-owner.js";
-export {
-  LocalAgentSelectionAmbiguous,
-  LocalSessionPathConflict,
-} from "./private-local-service-owner.js";
+import { LocalAgentSelectionAmbiguous } from "./private-local-service-owner.js";
+export { LocalAgentSelectionAmbiguous } from "./private-local-service-owner.js";
 import { EventSource } from "eventsource";
 import { AgentArchiveRefused } from "@fungi.computer/shiitake/agent-control";
 export { AgentArchiveRefused } from "@fungi.computer/shiitake/agent-control";
@@ -57,6 +51,7 @@ import {
   removeOwnedServiceRecord,
   removeUnidentifiedServiceRecord,
   selectedSchema,
+  otherPathKeptHeader,
   sandboxStatusSchema,
   sessionDiscoverySchema,
   archiveRefusalSchema,
@@ -133,7 +128,6 @@ const selectionConflictSchema = z.discriminatedUnion("code", [
     code: z.literal("sandbox_unavailable"),
     reason: sandboxUnavailableReasonSchema,
   }),
-  z.object({ code: z.literal("session_path_conflict") }),
   z.object({ code: z.literal("store_in_use") }),
   z.object({
     code: z.literal("store_schema_incompatible"),
@@ -162,8 +156,6 @@ async function rejectSelectionConflict(response: Response): Promise<never> {
       );
     if (conflict.data.code === "sandbox_unavailable")
       throw new LocalSandboxUnavailable(conflict.data.reason);
-    if (conflict.data.code === "session_path_conflict")
-      throw new LocalSessionPathConflict();
     if (conflict.data.code === "agent_selection_ambiguous")
       throw new LocalAgentSelectionAmbiguous(conflict.data.agentIds);
     throw new Error(
@@ -693,7 +685,10 @@ export function createPrivateLocalServiceManager(
         `Local service selection failed (${String(response.status)}): ${failure.data.error}`,
       );
     }
-    return selectedSchema.parse(await response.json());
+    return {
+      ...selectedSchema.parse(await response.json()),
+      otherPathKept: response.headers.has(otherPathKeptHeader),
+    };
   };
   const routeBase = (
     service: ServiceRecord,
@@ -778,6 +773,7 @@ export function createPrivateLocalServiceManager(
       agentId: selected.agentId,
       databasePath: selected.databasePath,
       sessionId: selected.sessionId,
+      otherPathKept: selected.otherPathKept,
       client,
       session: client.session(selected.sessionId),
       sandboxStatus: async (
