@@ -13,6 +13,7 @@ it("projects native Computer prerequisites with only the sandbox's diagnosis", (
   });
   for (const [kind, reason] of [
     ["install", "sandbox-install"],
+    ["home-folder", "sandbox-install"],
     ["unsupported", "sandbox-platform"],
     ["folder", "sandbox-folder"],
     ["startup-refused", "sandbox-start"],

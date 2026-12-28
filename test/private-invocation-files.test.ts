@@ -37,9 +37,12 @@ import {
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { z } from "zod";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { createPrivateInvocationFilesPort } from "../src/private-invocation-files.js";
+import {
+  createPrivateInvocationFilesPort,
+  darwinObjectPath,
+} from "../src/private-invocation-files.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -127,11 +130,11 @@ async function direct(
 
 describe("private invocation Files port", () => {
   it("distinguishes a missing file from a deleted live root", async () => {
-    const root = await mkdtemp(
-      fileURLToPath(
-        new URL("../../../.botanical/deleted-files-", import.meta.url),
-      ),
+    const scratch = fileURLToPath(
+      new URL("../../../.botanical/", import.meta.url),
     );
+    await mkdir(scratch, { recursive: true });
+    const root = await mkdtemp(join(scratch, "deleted-files-"));
     temporaryDirectories.push(root);
     const port = await createPrivateInvocationFilesPort(root);
     await expect(
@@ -477,6 +480,99 @@ describe("private invocation Files port", () => {
     ).resolves.toBe("after");
   });
 
+  it("names a held macOS folder by its volume and file number", () => {
+    // Only the string: the kernel behaviour is proved by the run on a Mac.
+    // A file number past what a double holds must keep every digit.
+    expect(
+      darwinObjectPath({ dev: 16_777_232n, ino: 1_152_921_500_312_524_246n }),
+    ).toBe("/.vol/16777232/1152921500312524246");
+  });
+
+  // Linux has no /.vol, so claiming to be macOS here takes the by-name
+  // fallback for a volume without it. It proves nothing about macOS itself.
+  describe.skipIf(process.platform === "darwin")("without /.vol", () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    beforeEach(() => {
+      Object.defineProperty(process, "platform", {
+        ...platform,
+        value: "darwin",
+      });
+    });
+    afterEach(() => {
+      if (platform) Object.defineProperty(process, "platform", platform);
+    });
+
+    it("lists, searches and edits a folder by its checked pathname", async () => {
+      const root = await temporaryDirectory("files-by-name");
+      await mkdir(join(root, "project"));
+      await writeFile(join(root, "project", "note.txt"), "needle\n");
+      const port = await createPrivateInvocationFilesPort(root);
+
+      await expect(
+        listIn(port, { path: "project" }, invocation()),
+      ).resolves.toMatchObject({
+        results: [{ path: "project/note.txt", type: "file" }],
+      });
+      await expect(
+        globIn(port, { path: ".", pattern: "**/*.txt" }, invocation()),
+      ).resolves.toMatchObject({
+        results: [{ path: "project/note.txt" }],
+      });
+      await expect(
+        grepIn(port, { path: ".", pattern: "needle" }, invocation()),
+      ).resolves.toMatchObject({
+        results: [{ path: "project/note.txt", line: 1 }],
+      });
+      await port.replace(
+        {
+          path: "project/note.txt",
+          expectedContent: "needle\n",
+          content: "thread\n",
+        },
+        invocation(),
+      );
+      await expect(
+        readFile(join(root, "project", "note.txt"), "utf8"),
+      ).resolves.toBe("thread\n");
+    });
+
+    it("refuses an edit whose folder was swapped for a symlink", async () => {
+      const root = await temporaryDirectory("files-by-name-swap");
+      const outside = await temporaryDirectory("files-by-name-swap-outside");
+      const project = join(root, "project");
+      await mkdir(project);
+      await writeFile(join(project, "note.txt"), "before");
+      const record = join(outside, "note.txt");
+      writeFileSync(record, "before");
+      const port = await createPrivateInvocationFilesPort(
+        root,
+        undefined,
+        {
+          assertWrite: () => {
+            renameSync(project, join(root, "moved"));
+            symlinkSync(outside, project);
+          },
+          launch: () => undefined,
+          hiddenRecords: () => [],
+        },
+        () => "workspace",
+      );
+
+      await expect(
+        port.replace(
+          {
+            path: "project/note.txt",
+            expectedContent: "before",
+            content: "after",
+          },
+          invocation(),
+        ),
+      ).rejects.toThrow("Files path changed during replace");
+      expect(readFileSync(record, "utf8")).toBe("before");
+      expect(readdirSync(outside)).toEqual(["note.txt"]);
+    });
+  });
+
   it("leaves the original whole when a replacement is interrupted mid-write", async () => {
     const root = await temporaryDirectory("files-replace-interrupted");
     const target = join(root, "note.txt");
@@ -760,27 +856,29 @@ describe("private invocation Files port", () => {
     await chmod(join(root, "02-unreadable.txt"), 0o000);
     const port = await createPrivateInvocationFilesPort(root);
 
-    await expect(
-      grepIn(
-        port,
-        {
-          path: ".",
-          pattern: "needle",
-          regex: false,
-          ignoreCase: false,
-          limit: 256,
-        },
-        invocation(),
-      ),
-    ).resolves.toEqual({
+    // Awaited outside expect, so a rejection prints its cause.
+    const found = await grepIn(
+      port,
+      {
+        path: ".",
+        pattern: "needle",
+        regex: false,
+        ignoreCase: false,
+        limit: 256,
+      },
+      invocation(),
+    );
+    expect(found).toEqual({
       path: ".",
       results: [{ path: "99-match.txt", line: 1, text: "a useful needle" }],
       truncated: null,
       skipped: { count: 2, paths: ["00-oversized.txt", "02-unreadable.txt"] },
     });
-    await expect(
-      directText(root, "grep", { path: ".", pattern: "absent" }),
-    ).resolves.toBe(
+    const absent = await directText(root, "grep", {
+      path: ".",
+      pattern: "absent",
+    });
+    expect(absent).toBe(
       "[not searched: 2 files too large or unreadable: 00-oversized.txt, 02-unreadable.txt; search them with a command]",
     );
   });

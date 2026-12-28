@@ -8,7 +8,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
 import {
   basename,
   dirname,
@@ -249,7 +249,12 @@ export class UnsafeNativePayload extends Error {
 }
 
 export class UnsafeHostCode extends Error {
-  override readonly name = "UnsafeHostCode";
+  override readonly name: string = "UnsafeHostCode";
+}
+
+/** The project is the home folder (or above it), so it holds the install. */
+export class UnsafeHomeFolder extends UnsafeHostCode {
+  override readonly name = "UnsafeHomeFolder";
 }
 
 /** A selected folder whose layout a sandboxed command could use to unhide Fungi's records. */
@@ -313,15 +318,19 @@ export function assertHostCodeOutsideAgent(
     try {
       const logical = resolve(path);
       const actual = realpathSync(logical);
-      if (
-        [logical, actual].some(
-          (candidate) =>
-            within(root, candidate) || inGitAdministration(candidate),
-        )
-      )
+      if ([logical, actual].some(inGitAdministration))
         throw new UnsafeHostCode(
-          "Fungi host JavaScript is inside the Agent project or Git administration; install Fungi outside the project.",
+          "Fungi's own files are inside a Git folder; install Fungi outside the project.",
         );
+      if ([logical, actual].some((candidate) => within(root, candidate))) {
+        if (within(root, realpathSync(homedir())))
+          throw new UnsafeHomeFolder(
+            "You started Fungi in your home folder or a folder above it, which contains Fungi itself",
+          );
+        throw new UnsafeHostCode(
+          "Fungi's own files are inside this project folder; install Fungi outside the project.",
+        );
+      }
     } catch (cause) {
       if (cause instanceof UnsafeHostCode) throw cause;
       throw new UnsafeHostCode(

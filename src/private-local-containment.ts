@@ -22,6 +22,7 @@ import {
   sandboxPolicy,
   linuxSandboxProfile,
   UnsafeGitMarker,
+  UnsafeHomeFolder,
   UnsafeHostCode,
   UnsafeNativePayload,
   UnsafeSandboxFolder,
@@ -30,7 +31,13 @@ import { z } from "zod";
 import type { LocalPermissionMode } from "./private-local-permission-mode.js";
 
 export const sandboxUnavailableReasonSchema = z.strictObject({
-  kind: z.enum(["unsupported", "install", "folder", "startup-refused"]),
+  kind: z.enum([
+    "unsupported",
+    "install",
+    "home-folder",
+    "folder",
+    "startup-refused",
+  ]),
   message: z.string(),
   /** The cause and its fix without Spore's own flags, for other hosts to show. */
   diagnosis: z.string().optional(),
@@ -108,6 +115,8 @@ export function sandboxUnavailableReason(
     return { kind: "folder", message: cause.message };
   if (cause instanceof UnsafeSandboxFolder)
     return { kind: "folder", message: cause.message };
+  if (cause instanceof UnsafeHomeFolder)
+    return { kind: "home-folder", message: cause.message };
   if (cause instanceof UnsafeHostCode)
     return { kind: "install", message: cause.message };
   if (cause instanceof UnsafeNativePayload)

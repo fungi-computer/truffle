@@ -359,6 +359,7 @@ const sandboxFixes = {
     "To get the sandbox, run fungi on macOS or on Linux with glibc 2.35 or newer.",
   install:
     "To get the sandbox, reinstall Fungi with npm install -g outside the folders you work in, or start fungi in a project folder that does not contain the install.",
+  "home-folder": "Start fungi inside a project folder to get the sandbox.",
   folder: "To get the sandbox, start fungi in another folder.",
   "startup-refused":
     "To get the sandbox, fix that error and start fungi again. On Linux, a common cause is that unprivileged user namespaces are turned off.",
@@ -366,8 +367,13 @@ const sandboxFixes = {
 
 /** What a person is told when commands run unsandboxed because it cannot start. */
 export function sandboxFullAccessNotice(reason: SandboxUnavailableReason) {
+  const cause = reason.message.replace(/\.+$/u, "");
+  const said =
+    reason.kind === "home-folder"
+      ? cause
+      : `The sandbox couldn't start here (${cause})`;
   return {
-    what: `The sandbox couldn't start here (${reason.message.replace(/\.+$/u, "")}), so commands run with full access to this computer.`,
+    what: `${said}, so commands run with full access to this computer.`,
     fix: sandboxFixes[reason.kind],
   };
 }

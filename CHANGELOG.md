@@ -1,5 +1,17 @@
 # @fungi.computer/truffle
 
+## 0.30.10
+
+### Patch Changes
+
+- Changes since 0.30.9:
+
+  - fix(truffle): name a socket or unreadable entry on macOS as Linux does
+  - fix(truffle): say what the macOS folder address still leaves open
+  - fix(truffle): report a home-folder start as an install problem to computerd
+    hosts
+  - fix(truffle): search and edit folders on macOS, say why home has no sandbox
+
 ## 0.30.9
 
 ### Patch Changes

@@ -46,6 +46,11 @@ mkdir -p "$scratch/home"
 HOME="$scratch/home" pnpm --filter @fungi.computer/truffle run test:sandbox:macos "$scratch"
 ```
 
+The same command then runs the Files port cases under Bun (`test:files:macos`),
+because folder listing and edits address the held folder differently on macOS.
+On a Mac with only Bun, `sh runtimes/local/scripts/files-mac-proof.sh` runs
+those cases alone.
+
 The scratch directory is retained for inspection. This is an explicit platform
 qualification, not an automatic batch unit. Running the same package command on
 Linux still reports unavailable and exits 77; registration does not turn that

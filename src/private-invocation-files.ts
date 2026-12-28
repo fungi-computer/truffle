@@ -1,10 +1,17 @@
 import { asFailure } from "./local-failure.js";
 import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
-import { constants, type Dir, type Dirent, type Stats } from "node:fs";
+import {
+  constants,
+  type BigIntStats,
+  type Dir,
+  type Dirent,
+  type Stats,
+} from "node:fs";
 import {
   lstat,
   open,
   opendir,
+  readdir,
   realpath,
   rename,
   stat,
@@ -139,13 +146,42 @@ function missingPath(cause: unknown): boolean {
   return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 }
 
+/**
+ * Bun's realpath on macOS opens what it names, so a unix socket (EOPNOTSUPP;
+ * ENXIO on Linux) or a file without read permission (EACCES, EPERM) fails here
+ * instead of where the type is checked or the file is read.
+ */
+const unopenableCodes = new Set(["EOPNOTSUPP", "ENXIO", "EACCES", "EPERM"]);
+
+/**
+ * `realpath`, or for an entry it cannot open, its folder's canonical pathname
+ * plus its own name. A symlink needs the open to be followed, so it stays
+ * refused.
+ */
+export async function canonicalPathname(
+  candidate: string,
+  resolvePath: (path: string) => Promise<string> = realpath,
+): Promise<string> {
+  try {
+    return await resolvePath(candidate);
+  } catch (cause) {
+    if (
+      !(cause instanceof Error && "code" in cause) ||
+      !unopenableCodes.has(String(cause.code)) ||
+      (await lstat(candidate)).isSymbolicLink()
+    )
+      throw cause;
+    return join(await resolvePath(dirname(candidate)), basename(candidate));
+  }
+}
+
 async function existingRealpath(
   candidate: string,
   requested: string,
   root?: string,
 ): Promise<string> {
   try {
-    return await realpath(candidate);
+    return await canonicalPathname(candidate);
   } catch (cause) {
     if (missingPath(cause)) {
       if (root !== undefined) await assertLocalWorkingFolder(root);
@@ -285,12 +321,27 @@ async function appendMatchingLines(
 
 type FileHandle = Awaited<ReturnType<typeof open>>;
 
+/** The checked pathname must still resolve to itself and name this object. */
+async function assertStillNamed(
+  path: RootedPath,
+  held: Stats,
+  operation: "read" | "list" | "replace",
+): Promise<void> {
+  const current = await existingRealpath(path.resolved, path.requested);
+  const named = current === path.resolved ? await stat(current) : undefined;
+  if (named?.dev !== held.dev || named.ino !== held.ino)
+    throw new Error(
+      `Files path changed during ${operation}: ${path.requested}`,
+    );
+}
+
 /**
  * Open a checked pathname and bind the descriptor to that check. A
  * sandboxed child can swap a selected-folder entry (or one of its folders)
  * for a symlink between the containment check and open, so the pathname is
- * re-resolved after open and must still name the object just opened. Every
- * later read or write goes through this descriptor, never the pathname.
+ * re-resolved after open and must still name the object just opened. A file's
+ * later reads go through this descriptor, never the pathname; a directory's
+ * entries are reached as `heldAddress` says.
  */
 async function openChecked(
   path: RootedPath,
@@ -309,12 +360,7 @@ async function openChecked(
   try {
     checkCancellation(context);
     const metadata = await handle.stat();
-    const current = await existingRealpath(path.resolved, path.requested);
-    const named = current === path.resolved ? await stat(current) : undefined;
-    if (named?.dev !== metadata.dev || named.ino !== metadata.ino)
-      throw new Error(
-        `Files path changed during ${operation}: ${path.requested}`,
-      );
+    await assertStillNamed(path, metadata, operation);
     return { handle, metadata };
   } catch (cause) {
     await handle.close();
@@ -335,20 +381,97 @@ async function openRegularFile(
 }
 
 /**
- * A pathname naming one open descriptor. The kernel resolves it to that
- * object, not to whatever the checked pathname names by now.
+ * macOS volfs names an object by volume and file number, so a lookup finds it
+ * wherever it has been moved. The kernel does that by turning the name back into
+ * the object's current pathname (see `heldAddress`). macOS cannot list a
+ * directory through /dev/fd.
  */
-function descriptorPath(handle: FileHandle): string {
-  return process.platform === "linux"
-    ? `/proc/self/fd/${String(handle.fd)}`
-    : `/dev/fd/${String(handle.fd)}`;
+export function darwinObjectPath(
+  object: Pick<BigIntStats, "dev" | "ino">,
+): string {
+  return `/.vol/${String(object.dev)}/${String(object.ino)}`;
 }
 
-/** One checked directory, read through a descriptor bound to that check. */
+/** Whether this volume answers for the held directory under /.vol. */
+async function volumeNames(path: string, held: BigIntStats): Promise<boolean> {
+  try {
+    const named = await stat(`${path}/.`, { bigint: true });
+    return named.dev === held.dev && named.ino === held.ino;
+  } catch (cause) {
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      (cause.code === "ENOENT" ||
+        cause.code === "ENOTSUP" ||
+        cause.code === "ENOTDIR")
+    )
+      return false;
+    throw cause;
+  }
+}
+
+/** Where the entries of one checked, still-open directory are reached. */
+type HeldAddress = Readonly<{
+  path: string;
+  /** Whether `path` follows the open object itself rather than its name. */
+  followsObject: boolean;
+  /** Refuses once a by-name `path` no longer names the open directory. */
+  assertHeld: () => Promise<void>;
+}>;
+
+const followingObject = (path: string): HeldAddress => ({
+  path,
+  followsObject: true,
+  assertHeld: () => Promise.resolve(),
+});
+
+/**
+ * Address one directory that `openChecked` bound, for listing, reading and
+ * writing its entries while a sandboxed child may swap its pathname. The handle
+ * must stay open while the address is used: that keeps its file number from
+ * being given to another object.
+ *
+ * Linux reaches the open object itself, so a swapped pathname cannot redirect
+ * the work.
+ *
+ * macOS /.vol closes the deterministic swap only: a folder moved or replaced
+ * before a system call is followed to the held object. XNU (vfs_lookup.c,
+ * `vfs_getrealpath`) turns `/.vol/dev/ino/name` into a path string and then
+ * looks it up by name, so a swap inside that one call can be followed, and
+ * `assertHeld` does nothing on this route. `rename(temporary, leaf)` could
+ * then land on a same-named file outside the root. Tracked in
+ * issues/local-files-containment/01-macos-within-syscall-swap.md.
+ *
+ * A volume without /.vol is weaker still: it uses the checked pathname and
+ * re-checks it before and after each operation, so a swap there and back between
+ * two checks could slip through.
+ */
+async function heldAddress(
+  handle: FileHandle,
+  metadata: Stats,
+  directory: RootedPath,
+  operation: "list" | "replace",
+): Promise<HeldAddress> {
+  if (process.platform === "linux")
+    return followingObject(`/proc/self/fd/${String(handle.fd)}`);
+  if (process.platform === "darwin") {
+    // Exact numbers: a file number can exceed what a double holds.
+    const held = await handle.stat({ bigint: true });
+    const path = darwinObjectPath(held);
+    if (await volumeNames(path, held)) return followingObject(path);
+  }
+  return {
+    path: directory.resolved,
+    followsObject: false,
+    assertHeld: () => assertStillNamed(directory, metadata, operation),
+  };
+}
+
+/** One checked directory, read through the address bound to that check. */
 type CheckedDirectory = Readonly<{
-  entries: Dir;
-  /** The bound descriptor's pathname, for looking up one entry. */
-  bound: string;
+  entries: Dir | readonly Dirent[];
+  /** The type and size of one entry, without following a symlink. */
+  entryMetadata: (name: string) => Promise<Stats>;
   close: () => Promise<void>;
 }>;
 
@@ -356,13 +479,24 @@ async function openCheckedDirectory(
   directory: RootedPath,
   context: InvocationContext,
 ): Promise<CheckedDirectory> {
-  const { handle } = await openChecked(directory, "list", context);
+  const { handle, metadata } = await openChecked(directory, "list", context);
   try {
-    const bound = descriptorPath(handle);
-    const entries = await opendir(bound);
+    const held = await heldAddress(handle, metadata, directory, "list");
+    let entries: CheckedDirectory["entries"];
+    if (held.followsObject) entries = await opendir(held.path);
+    else {
+      // All names at once, so none is used before the second check.
+      await held.assertHeld();
+      entries = await readdir(held.path, { withFileTypes: true });
+      await held.assertHeld();
+    }
     return {
       entries,
-      bound,
+      entryMetadata: async (name) => {
+        const entry = await lstat(join(held.path, name));
+        await held.assertHeld();
+        return entry;
+      },
       // Iterating to the end closes the Dir; the descriptor is closed here.
       close: () => handle.close(),
     };
@@ -377,10 +511,11 @@ const replaceChunkBytes = 16 * 1_024;
 
 /**
  * Replace one checked file atomically, inside the folder it was checked in.
- * The folder is held by a descriptor bound to that check, so a sandboxed
- * child swapping it (or the leaf) for a symlink cannot redirect the read or
- * the write. The new bytes go to a fresh temporary file in that held folder,
- * are synced, and are renamed over the leaf only while the leaf is still the
+ * The folder is held by a descriptor bound to that check, and the leaf is never
+ * followed as a symlink. On Linux a sandboxed child swapping the folder cannot
+ * redirect the read or the write; macOS still has a race within one system call
+ * (see `heldAddress`). The new bytes go to a fresh temporary file in that held
+ * folder, are synced, and are renamed over the leaf only while the leaf is still the
  * file that was read; any interruption before the rename leaves it whole.
  */
 async function replaceChecked(
@@ -397,9 +532,15 @@ async function replaceChecked(
   try {
     if (!folderMetadata.isDirectory())
       throw new Error(`Files path changed during replace: ${path.requested}`);
-    const held = descriptorPath(folder);
-    const leaf = join(held, basename(path.resolved));
+    const held = await heldAddress(
+      folder,
+      folderMetadata,
+      { requested: path.requested, resolved: dirname(path.resolved) },
+      "replace",
+    );
+    const leaf = join(held.path, basename(path.resolved));
     const original = await readHeldLeaf(leaf, path, context);
+    await held.assertHeld();
     if (original.content !== input.expectedContent)
       throw changedSinceRead(input.path);
     const content = utf8.encode(input.content);
@@ -412,8 +553,9 @@ async function replaceChecked(
     }
     checkCancellation(context);
     admitWrite();
+    await held.assertHeld();
     const temporary = join(
-      held,
+      held.path,
       `.${basename(path.resolved)}.${correlationKey()}.fungi-replace`,
     );
     const staged = await open(
@@ -426,6 +568,7 @@ async function replaceChecked(
     );
     try {
       try {
+        await held.assertHeld();
         await staged.chmod(original.metadata.mode & 0o7777);
         let written = 0;
         while (written < content.byteLength) {
@@ -455,7 +598,9 @@ async function replaceChecked(
         current.mtimeMs !== original.metadata.mtimeMs
       )
         throw changedSinceRead(input.path);
+      await held.assertHeld();
       await rename(temporary, leaf);
+      await held.assertHeld();
     } catch (cause) {
       await discardStaged(temporary, cause);
     }
@@ -908,7 +1053,7 @@ async function listLevel(
   visibility: SearchVisibility,
   context: InvocationContext,
 ): Promise<SearchOutput> {
-  const { entries, bound, close } = await openCheckedDirectory(
+  const { entries, entryMetadata, close } = await openCheckedDirectory(
     directory,
     context,
   );
@@ -929,7 +1074,7 @@ async function listLevel(
       results.push({
         path,
         type: entryType(
-          typed(entry) ? entry : await lstat(join(bound, entry.name)),
+          typed(entry) ? entry : await entryMetadata(entry.name),
           path,
         ),
       });

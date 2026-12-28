@@ -36,6 +36,7 @@ import { capturePrivateLocalExecPath } from "../src/private-local-exec-path.js";
 import {
   createLocalSandboxControls,
   ProtectedLocalFilesPath,
+  sandboxFullAccessNotice,
 } from "../src/private-local-sandbox.js";
 
 const fixtures: string[] = [];
@@ -468,6 +469,62 @@ describe("Local containment admission", () => {
     },
   );
 
+  it.each([
+    {
+      started: "the home folder",
+      home: (project: string) => project,
+      kind: "home-folder",
+      what: "You started Fungi in your home folder or a folder above it, which contains Fungi itself, so commands run with full access to this computer.",
+      fix: "Start fungi inside a project folder to get the sandbox.",
+    },
+    {
+      started: "another folder that holds the install",
+      home: () => hostFixture(),
+      kind: "install",
+      what: "The sandbox couldn't start here (Fungi's own files are inside this project folder; install Fungi outside the project), so commands run with full access to this computer.",
+      fix: "To get the sandbox, reinstall Fungi with npm install -g outside the folders you work in, or start fungi in a project folder that does not contain the install.",
+    },
+    {
+      started: "a folder above the home folder",
+      home: (project: string) => {
+        mkdirSync(join(project, "home"));
+        return join(project, "home");
+      },
+      kind: "home-folder",
+      what: "You started Fungi in your home folder or a folder above it, which contains Fungi itself, so commands run with full access to this computer.",
+      fix: "Start fungi inside a project folder to get the sandbox.",
+    },
+  ])(
+    "says why there is no sandbox when fungi starts in $started",
+    ({ home, kind, what, fix }) => {
+      const project = fixture();
+      const cli = join(project, "agent", "fungi.cjs");
+      writeFileSync(cli, "host code inside the Agent");
+      vi.stubEnv("HOME", home(project));
+      vi.stubEnv("FUNGI_BUNDLED_CLI", cli);
+      vi.stubEnv("FUNGI_LAUNCHER", cli);
+      try {
+        const open = () =>
+          policyControls({
+            project,
+            folder: "agent",
+            mode: () => "workspace",
+          });
+        expect(open).toThrow(LocalSandboxUnavailable);
+        try {
+          open();
+        } catch (cause) {
+          if (!(cause instanceof LocalSandboxUnavailable)) throw cause;
+          expect(cause.reason.kind).toBe(kind);
+          expect(sandboxFullAccessNotice(cause.reason)).toEqual({ what, fix });
+        }
+        expect.assertions(3);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it("refuses a wrapper resolved into Git administration even with a copied CLI outside the project", () => {
     const project = fixture();
     const install = mkdtempSync(join(tmpdir(), "fungi-host-git-install-"));
@@ -490,7 +547,7 @@ describe("Local containment admission", () => {
           folder: "agent",
           mode: () => "workspace",
         }),
-      ).toThrow(/Git administration/);
+      ).toThrow(/inside a Git folder/);
     } finally {
       if (previousCli === undefined) delete process.env.FUNGI_BUNDLED_CLI;
       else process.env.FUNGI_BUNDLED_CLI = previousCli;

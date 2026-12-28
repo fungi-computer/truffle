@@ -396,6 +396,7 @@ export function computerStartupFailure(cause: unknown) {
   if (cause instanceof LocalSandboxUnavailable) {
     const reasons = {
       install: "sandbox-install",
+      "home-folder": "sandbox-install",
       unsupported: "sandbox-platform",
       folder: "sandbox-folder",
       "startup-refused": "sandbox-start",
