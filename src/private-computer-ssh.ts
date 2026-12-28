@@ -9,6 +9,7 @@ import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
 import {
   freshFungiAccess,
   fungiMcpTeamEndpoint,
+  hubSentence,
 } from "./private-fungi-account.js";
 
 // The Hub's SSH doors for one Team Computer, as `fungi computer ssh` uses them:
@@ -116,7 +117,11 @@ function withCredentials(options: ComputerSshOptions) {
   };
 }
 
-const refusalSchema = z.object({ error: z.string() });
+// `message` is the sentence where `error` is a name, as for a suspended Team.
+const refusalSchema = z.object({
+  error: z.string(),
+  message: z.string().optional(),
+});
 
 /** One plain sentence for a Hub refusal, naming its cause. */
 async function refusal(
@@ -124,43 +129,37 @@ async function refusal(
   doing: string,
   endpoint: string,
 ): Promise<Error> {
-  // A 409 carries one of two reasons in its body; the phrase names the hosted one.
-  let body = "";
-  let missingComputerScope = false;
-  if (response.status === 403) {
-    const parsed = refusalSchema.safeParse(
-      await response.json().catch((cause: unknown) => {
-        if (cause instanceof SyntaxError) return null;
-        throw cause;
-      }),
-    );
-    missingComputerScope =
-      parsed.success && parsed.data.error.includes("computer:execute");
-  } else if (response.status === 409) body = await response.text();
-  else await response.body?.cancel();
+  const parsed = refusalSchema.safeParse(
+    await response.json().catch((cause: unknown) => {
+      if (cause instanceof SyntaxError) return null;
+      throw cause;
+    }),
+  );
+  const reply = parsed.data;
+  const said = hubSentence(reply?.message ?? reply?.error);
   if (response.status === 401)
     return new Error(
       `The Hub did not accept your sign-in. Run fungi login --fungi-mcp ${endpoint} and retry.`,
     );
-  if (response.status === 403) {
-    if (
-      extractWWWAuthenticateParams(response).error === "insufficient_scope" ||
-      missingComputerScope
-    )
-      return new Error(
-        `This sign-in predates Computer access. Run fungi login --fungi-mcp ${endpoint} and retry.`,
-      );
+  if (
+    response.status === 403 &&
+    (extractWWWAuthenticateParams(response).error === "insufficient_scope" ||
+      reply?.error.includes("computer:execute") === true)
+  )
+    return new Error(
+      `This sign-in predates Computer access. Run fungi login --fungi-mcp ${endpoint} and retry.`,
+    );
+  // The Hub knows the cause; the words below are for a reply that says none.
+  if (response.status === 404)
+    return new Error("The Hub has no such Computer in this Team.");
+  if (said !== undefined) return new Error(said);
+  if (response.status === 403)
     return new Error(
       `You can't ${doing} on this Computer. SSH needs a Team member who can run commands on it.`,
     );
-  }
-  if (response.status === 404)
-    return new Error("The Hub has no such Computer in this Team.");
   if (response.status === 409)
     return new Error(
-      body.includes("SSH needs a hosted Computer")
-        ? "SSH needs a hosted Computer; this one runs only on a member's own machine."
-        : "The Computer isn't running. Start it with fungi computers start <name>, then retry.",
+      "The Computer isn't running. Start it with fungi computers start <name>, then retry.",
     );
   if (response.status === 426)
     return new Error(
@@ -247,8 +246,19 @@ export async function mintPrivateComputerSshCertificate(
   if (!response.ok)
     throw await refusal(response, "get an SSH certificate", rawEndpoint);
   const parsed = mintSchema.safeParse(await response.json());
-  if (!parsed.success)
-    throw new Error("The Hub returned an invalid SSH certificate response.");
+  if (!parsed.success) {
+    // Field names come from the schema; the values are never repeated.
+    const fields = new Set(
+      parsed.error.issues.map((issue) =>
+        issue.code === "unrecognized_keys"
+          ? "an unexpected field"
+          : String(issue.path[0] ?? "the whole reply"),
+      ),
+    );
+    throw new Error(
+      `The Hub returned an invalid SSH certificate response: bad ${[...fields].join(", ")}.`,
+    );
+  }
   return parsed.data;
 }
 

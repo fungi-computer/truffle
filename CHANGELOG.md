@@ -1,5 +1,17 @@
 # @fungi.computer/truffle
 
+## 0.31.1
+
+### Patch Changes
+
+- Changes since 0.31.0:
+
+  - fix(truffle): show the sentence the hub gave for a refusal
+  - fix(computer): accept the host key line a vm host really sends
+
+- Updated dependencies
+  - @fungi.computer/nacre@0.23.0
+
 ## 0.31.0
 
 ### Minor Changes

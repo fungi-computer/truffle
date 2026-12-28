@@ -123,6 +123,9 @@ async function saysDatabaseUnavailable(response: Response): Promise<boolean> {
   return AppFailureCodec.stated(body)?.reason === "database_unavailable";
 }
 
+/** Why a control call got no result, as far as the Hub said. */
+type ControlRefusal = { databaseAway: boolean; said?: string };
+
 async function control<T extends z.ZodType>(
   endpoint: URL,
   operation: "list" | "state" | "start" | "stop" | "delete",
@@ -135,7 +138,7 @@ async function control<T extends z.ZodType>(
 ): Promise<z.output<T>> {
   options.signal?.throwIfAborted();
   const request = options.fetch ?? fetch;
-  const refused = { databaseAway: false };
+  const refused: ControlRefusal = { databaseAway: false };
   const text = await callFungiMcpControl(
     endpoint,
     operation === "state"
@@ -152,6 +155,9 @@ async function control<T extends z.ZodType>(
         return response;
       },
       timeoutMs: operation === "start" ? 30 * 60 * 1_000 : 60_000,
+      onRefusal: (sentence) => {
+        refused.said = sentence;
+      },
     },
   );
   options.signal?.throwIfAborted();
@@ -163,7 +169,9 @@ async function control<T extends z.ZodType>(
     );
   if (text === undefined)
     throw new Error(
-      "The Hub did not complete Computer control. Check your Team login and access, then retry.",
+      refused.said === undefined
+        ? "The Hub did not complete Computer control. Check your Team login and access, then retry."
+        : `The Hub did not complete Computer control: ${refused.said}`,
     );
   let value: unknown;
   try {

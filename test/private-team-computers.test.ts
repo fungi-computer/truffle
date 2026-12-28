@@ -40,6 +40,8 @@ type FakeComputerReply =
       later?: number;
     }>;
 const endpoint = "https://hub.test/api/teams/team-1/mcp";
+/** The fake Hub answers the tool call with an error result. */
+class HubToolError extends Error {}
 async function withHub(
   run: (options: { credentialPath: string; fetch: FetchLike }) => Promise<void>,
   execute: (code: string) => FakeComputerReply | Promise<FakeComputerReply>,
@@ -113,15 +115,23 @@ async function withHub(
           arguments: z.strictObject({ code: z.string() }),
         })
         .parse(message.params);
-      result = {
-        isError: false,
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify(await execute(call.arguments.code)),
-          },
-        ],
-      };
+      try {
+        result = {
+          isError: false,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(await execute(call.arguments.code)),
+            },
+          ],
+        };
+      } catch (error) {
+        if (!(error instanceof HubToolError)) throw error;
+        result = {
+          isError: true,
+          content: [{ type: "text", text: error.message }],
+        };
+      }
     } else throw new Error(`Unexpected MCP method: ${message.method}`);
     return Response.json({ jsonrpc: "2.0", id: message.id, result });
   };
@@ -908,3 +918,32 @@ it.each([
     );
   },
 );
+
+it.each([
+  "This Team has no credit to use right now. Billing says why.",
+  "Running code is not switched on for this Team yet, so nothing ran.",
+])("shows why the Hub ran no Computer control: %s", async (sentence) => {
+  await withHub(
+    async (options) => {
+      await expect(listPrivateTeamComputers(endpoint, options)).rejects.toThrow(
+        `The Hub did not complete Computer control: ${sentence}`,
+      );
+    },
+    () => {
+      throw new HubToolError(sentence);
+    },
+  );
+});
+
+it("keeps its own advice when an older Hub answers with a bare word", async () => {
+  await withHub(
+    async (options) => {
+      await expect(listPrivateTeamComputers(endpoint, options)).rejects.toThrow(
+        "Check your Team login and access, then retry.",
+      );
+    },
+    () => {
+      throw new HubToolError("unavailable");
+    },
+  );
+});

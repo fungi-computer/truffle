@@ -970,11 +970,28 @@ export async function signOutOwnedFungiAccount(
   return removeSavedLogin(saved, options);
 }
 
+// One printable line: it goes to the person's terminal as it is.
+const hubSentenceSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .regex(/^\P{Cc}+ \P{Cc}+$/u)
+  .transform((text) => (/[.!?)]$/u.test(text) ? text : `${text}.`));
+
+/**
+ * What the Hub said, ready to print, or undefined when it said no sentence: a
+ * bare code such as `unavailable`, several lines, or terminal control bytes.
+ */
+export function hubSentence(said: unknown): string | undefined {
+  return hubSentenceSchema.safeParse(said).data;
+}
+
 /**
  * Run one Mycelium control call against a Team MCP endpoint with the saved
  * Fungi login, or a standalone Oyster's with its saved key, and return the
  * tool's text result. An error result or a transport failure is `undefined`:
- * the caller retries with its persisted request id.
+ * the caller retries with its persisted request id. `onRefusal` hears the
+ * sentence of an error result.
  */
 export async function callFungiMcpControl(
   endpoint: URL,
@@ -987,6 +1004,7 @@ export async function callFungiMcpControl(
     fetch?: FetchLike;
     signal?: AbortSignal;
     timeoutMs?: number;
+    onRefusal?: (sentence: string) => void;
   }> = {},
 ): Promise<string | undefined> {
   const configRoot = options.configRoot ?? capturePrivateLocalConfigRoot();
@@ -1026,8 +1044,11 @@ export async function callFungiMcpControl(
           callOptions,
         ),
       );
-    if (response.isError) return undefined;
-    return response.content.find((item) => item.text !== undefined)?.text;
+    const text = response.content.find((item) => item.text !== undefined)?.text;
+    if (!response.isError) return text;
+    const said = hubSentence(text);
+    if (said !== undefined) options.onRefusal?.(said);
+    return undefined;
   } catch (cause) {
     logEvent("fungi-mcp.control-request", cause);
     return undefined;

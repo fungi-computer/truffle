@@ -175,6 +175,50 @@ it("names the cause of each Hub refusal, and refuses an answer that is not plain
     await expect(mint(refuse(502))).rejects.toThrow(
       "The Hub could not get an SSH certificate: HTTP 502.",
     );
+    // Whatever the Hub said is what the person reads.
+    for (const [status, body, said] of [
+      [
+        503,
+        { error: "SSH is off on this Computer until it restarts" },
+        "SSH is off on this Computer until it restarts.",
+      ],
+      [
+        429,
+        { error: "Too many SSH certificates; wait a minute, then try again" },
+        "Too many SSH certificates; wait a minute, then try again.",
+      ],
+      [
+        402,
+        { error: "This Team has no credit to use right now." },
+        "This Team has no credit to use right now.",
+      ],
+      [
+        403,
+        { error: "This Computer is suspended" },
+        "This Computer is suspended.",
+      ],
+      [
+        403,
+        { error: "Team suspended", message: "This Team is suspended." },
+        "This Team is suspended.",
+      ],
+      [
+        409,
+        { error: "The Computer is not running; start it, then try again" },
+        "The Computer is not running; start it, then try again.",
+      ],
+    ] as const)
+      await expect(
+        mint(() => Promise.resolve(Response.json(body, { status }))),
+      ).rejects.toThrow(said);
+    // A terminal escape is not printed.
+    await expect(
+      mint(() =>
+        Promise.resolve(
+          Response.json({ error: "no \u001B[2J room" }, { status: 503 }),
+        ),
+      ),
+    ).rejects.toThrow("The Hub can't check your access");
     // A newline in the host key would add a known_hosts line of the Hub's choosing.
     await expect(
       mint(() =>
@@ -185,14 +229,14 @@ it("names the cause of each Hub refusal, and refuses an answer that is not plain
           }),
         ),
       ),
-    ).rejects.toThrow("The Hub returned an invalid SSH certificate response.");
+    ).rejects.toThrow("invalid SSH certificate response: bad hostKey.");
     await expect(
       mint(() =>
         Promise.resolve(
           Response.json({ ...answer, hostKeyAlias: "-oProxyCommand=x" }),
         ),
       ),
-    ).rejects.toThrow("The Hub returned an invalid SSH certificate response.");
+    ).rejects.toThrow("invalid SSH certificate response: bad hostKeyAlias.");
   } finally {
     await cleanup();
   }
