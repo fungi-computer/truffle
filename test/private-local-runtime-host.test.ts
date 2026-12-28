@@ -733,7 +733,8 @@ describe("private local RuntimeHost", () => {
     let reconciliations = 0;
     const handle = await runtime.bind({
       reconcileHost: undefined,
-      pendingWork: () => Promise.resolve({ pending: false, nextWakeAt: null }),
+      pendingWork: () =>
+        Promise.resolve({ pending: false, queued: false, nextWakeAt: null }),
       reconcile: () => {
         reconciliations += 1;
         return reconciliations === 1 ? firstRun.promise : Promise.resolve();
@@ -764,7 +765,8 @@ describe("private local RuntimeHost", () => {
     let pendingCalls = 0;
     const pending = await pendingRuntime.bind({
       reconcileHost: undefined,
-      pendingWork: () => Promise.resolve({ pending: false, nextWakeAt: null }),
+      pendingWork: () =>
+        Promise.resolve({ pending: false, queued: false, nextWakeAt: null }),
       reconcile: () => {
         pendingCalls += 1;
         return Promise.resolve();
@@ -780,7 +782,8 @@ describe("private local RuntimeHost", () => {
     let activeCalls = 0;
     const active = await runtime.bind({
       reconcileHost: undefined,
-      pendingWork: () => Promise.resolve({ pending: false, nextWakeAt: null }),
+      pendingWork: () =>
+        Promise.resolve({ pending: false, queued: false, nextWakeAt: null }),
       reconcile: async () => {
         activeCalls += 1;
         if (activeCalls === 1) await firstGate.promise;
@@ -838,7 +841,11 @@ describe("private local RuntimeHost", () => {
         return Promise.resolve();
       },
       pendingWork: () =>
-        Promise.resolve({ pending: pendingWork, nextWakeAt: null }),
+        Promise.resolve({
+          pending: pendingWork,
+          queued: false,
+          nextWakeAt: null,
+        }),
     });
     try {
       await waitFor(
@@ -887,6 +894,7 @@ describe("private local RuntimeHost", () => {
       pendingWork: () =>
         Promise.resolve({
           pending: false,
+          queued: false,
           nextWakeAt,
         }),
     });
@@ -938,7 +946,8 @@ describe("private local RuntimeHost", () => {
         if (reconciliations === 2) nextWakeAt = null;
         return Promise.resolve();
       },
-      pendingWork: () => Promise.resolve({ pending: false, nextWakeAt }),
+      pendingWork: () =>
+        Promise.resolve({ pending: false, queued: false, nextWakeAt }),
     });
     try {
       await waitFor(
@@ -987,7 +996,11 @@ describe("private local RuntimeHost", () => {
       pendingWork: () =>
         reconciliations === 1
           ? Promise.reject(new Error("Pending work is unavailable"))
-          : Promise.resolve({ pending: false, nextWakeAt: null }),
+          : Promise.resolve({
+              pending: false,
+              queued: false,
+              nextWakeAt: null,
+            }),
     });
     try {
       await waitFor(

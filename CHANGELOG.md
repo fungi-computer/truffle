@@ -1,5 +1,19 @@
 # @fungi.computer/truffle
 
+## 0.31.2
+
+### Patch Changes
+
+- Changes since 0.31.1:
+
+  - fix(shiitake): log failed passes through the logger and move status callers
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/shiitake-extensions@0.20.6
+  - @fungi.computer/shiitake@0.33.7
+  - @fungi.computer/zookeeper@0.2.15
+
 ## 0.31.1
 
 ### Patch Changes
