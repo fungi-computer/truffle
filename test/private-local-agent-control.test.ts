@@ -1703,6 +1703,7 @@ it("joins real Local control and recovers a committed create after its first Ses
         createSession: (requestId: string) => agent.createSession(requestId),
         deleteSession: (sessionId: string) => agent.deleteSession(sessionId),
         extensions: agent.extensions,
+        personExtensions: agent.extensions,
         name: basename(dirname(databasePath)),
         bindSessionPath: () => true,
         effectiveModel: fixtureEffectiveModel,

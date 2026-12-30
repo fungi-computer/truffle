@@ -288,6 +288,7 @@ test("an owned service keeps status and real turns working after a reported nati
       createSession: agent.createSession,
       deleteSession: agent.deleteSession,
       extensions: agent.extensions,
+      personExtensions: agent.extensions,
       effectiveModel: fixtureEffectiveModel,
       ...fixtureModelControls,
       ...fixtureMailControls,

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Session, SessionSnapshot } from "@fungi.computer/session-wire";
 import type { PrivateLocalRuntimeHost } from "../src/private-local-runtime-host.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { unusedExtensions } from "./fixtures/unused-extensions.js";
 
 import {
   openPrivateLocalShiitakeWorkerBatch,
@@ -121,6 +122,7 @@ function owner(name: string, closed: string[]): PrivateLocalRuntimeHost {
       Promise.reject(
         new Error("deleteSession is unused in this routing proof"),
       ),
+    personExtensions: unusedExtensions,
     extensions: {
       list: () => Promise.resolve([]),
       call: () =>

@@ -201,6 +201,7 @@ async function project() {
       createSession: () => Promise.resolve("unused"),
       deleteSession: () => Promise.resolve(false),
       extensions: unusedExtensions,
+      personExtensions: unusedExtensions,
       bindSessionPath: () => true,
       effectiveModel: fixtureEffectiveModel,
       ...fixtureModelControls,

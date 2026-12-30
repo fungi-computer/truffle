@@ -79,6 +79,7 @@ export const openScheduleRuntime: OpenLocalServiceRuntime = async (options) => {
     createSession: host.agent.createSession,
     deleteSession: host.agent.deleteSession,
     extensions: host.agent.extensions,
+    personExtensions: host.agent.extensions,
     effectiveModel: fixtureEffectiveModel,
     ...fixtureModelControls,
     ...fixtureMailControls,

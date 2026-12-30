@@ -363,17 +363,18 @@ export function createPrivateLocalDelegation(
       id: sender.agentId,
       name: sender.name,
     });
-    const record = (sessionId: string | undefined) => {
+    const record = (sessionId: string | undefined, firstAdmission = false) => {
       if (sessionId !== undefined && mail.from.kind === "agent")
         createWorkMembers(input.storage).recordMail(
           sessionId,
           mail.from.agentId,
           delegationWorkMembers(mail.meta),
+          firstAdmission,
         );
     };
     record(mail.to.sessionId);
     const accepted = await input.accept({ ...mail, meta }, meta);
-    if (mail.to.sessionId === undefined) record(accepted.sessionId);
+    if (mail.to.sessionId === undefined) record(accepted.sessionId, true);
     return accepted;
   }
 

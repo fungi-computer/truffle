@@ -7,7 +7,7 @@ import { z } from "zod";
  * Whoever types at this computer. A folder has no member ids, so mail between
  * its Agents says this; the link to a Team puts the linking member in its place.
  */
-const personHere = "person-at-this-computer";
+export const personHere = "person-at-this-computer";
 
 /**
  * Who asked for a Session's work. Mail says so itself, and a Session that mail

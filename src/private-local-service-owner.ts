@@ -109,12 +109,7 @@ import {
 import { correlationKey } from "@fungi.computer/cairn";
 import { nameLinkingMember } from "./private-local-work-members.js";
 import { ReceiverUnavailable } from "./private-local-delivery-failure.js";
-import { FungiMessageMetaSchema } from "@fungi.computer/agar/agents";
-import { adoptDelegatedGoal } from "@fungi.computer/shiitake-extensions/roster/conversation-agents";
-import {
-  delegationWorkMeta,
-  settlementReadableBy,
-} from "@fungi.computer/shiitake/fleet";
+import { settlementReadableBy } from "@fungi.computer/shiitake/fleet";
 import { commandSettlementSchema } from "@fungi.computer/session-wire/client-wire";
 import {
   birdDogKeyLeavesRoom,
@@ -134,6 +129,7 @@ export type LocalServiceRuntime = Pick<
   | "agentId"
   | "name"
   | "getSession"
+  | "personExtensions"
   | "effectiveModel"
   | "setModel"
   | "setArchived"
@@ -673,32 +669,12 @@ export function createLocalServiceOwners(
             status: "refused",
             receipt: machineWorkRefusalReceipt("wider_mode"),
           };
-        const sessionlessAcceptance = mail.to.sessionId === undefined;
         // Only select the physical store here. Never bypass that runtime's
         // recipient/sender admission; request keys make acceptance replay-safe.
         const addressed = await liveReplyRecipient(owner, mail);
         const command = await admitted(owner, () =>
           owner.acceptMail(addressed),
         );
-        if (sessionlessAcceptance) {
-          const { sessionId } = command;
-          if (sessionId === undefined)
-            throw new Error("Sessionless mail acceptance returned no Session");
-          // The sender cannot reach this Session, so its goal is set here. The
-          // work is already accepted: a failed goal must not send it again.
-          try {
-            const { delegation } = FungiMessageMetaSchema.parse(
-              delegationWorkMeta(mail.meta),
-            );
-            await adoptDelegatedGoal(owner.getSession(sessionId), {
-              text: mail.content,
-              goal: delegation?.goal,
-              commandId: command.commandId,
-            });
-          } catch (cause) {
-            logEvent("mesh-mail.goal", cause);
-          }
-        }
         return { status: "accepted", receipt: command };
       } finally {
         release();
@@ -1096,7 +1072,7 @@ export function createLocalServiceOwners(
         owner.listSessions,
         (requestId) => admitted(owner, () => owner.createSession(requestId)),
         owner.deleteSession,
-        () => owner.extensions,
+        () => owner.personExtensions,
         () => owner.capabilities(),
       );
     if (attachment !== undefined) return createRoutes();

@@ -183,6 +183,7 @@ describe("persistent Local service owners", () => {
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         effectiveModel: fixtureEffectiveModel,
         ...fixtureModelControls,
         ...fixtureMailControls,
@@ -407,6 +408,7 @@ describe("persistent Local service owners", () => {
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         effectiveModel: fixtureEffectiveModel,
         ...fixtureModelControls,
         ...fixtureMailControls,
@@ -474,6 +476,7 @@ describe("persistent Local service owners", () => {
         createSession: () => Promise.resolve("fresh"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         effectiveModel: fixtureEffectiveModel,
         ...fixtureModelControls,
         ...fixtureMailControls,
@@ -543,6 +546,7 @@ describe("persistent Local service owners", () => {
         },
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         effectiveModel: fixtureEffectiveModel,
         ...fixtureModelControls,
         ...fixtureMailControls,
@@ -618,6 +622,7 @@ describe("persistent Local service owners", () => {
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         name: "fake-agent",
         bindSessionPath: () => true,
         effectiveModel: fixtureEffectiveModel,
@@ -671,6 +676,7 @@ describe("persistent Local service owners", () => {
           createSession: SessionAgent["createSession"];
           deleteSession: SessionAgent["deleteSession"];
           extensions: SessionAgent["extensions"];
+          personExtensions: SessionAgent["extensions"];
           effectiveModel: typeof fixtureEffectiveModel;
           close: () => Promise<void>;
         }
@@ -692,6 +698,7 @@ describe("persistent Local service owners", () => {
       createSession: () => Promise.resolve("fresh-session"),
       deleteSession: () => Promise.resolve(false),
       extensions: unusedExtensions,
+      personExtensions: unusedExtensions,
       name: "fake-agent",
       bindSessionPath: () => true,
       effectiveModel: fixtureEffectiveModel,
@@ -736,6 +743,7 @@ describe("persistent Local service owners", () => {
         createSession: () => Promise.resolve("new-session"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         name: "fake-agent",
         bindSessionPath: () => true,
         effectiveModel: fixtureEffectiveModel,
@@ -827,6 +835,7 @@ describe("persistent Local service owners", () => {
         createSession: () => Promise.resolve("new-session"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         name: "fake-agent",
         bindSessionPath: () => true,
         effectiveModel: fixtureEffectiveModel,
@@ -993,6 +1002,7 @@ describe("persistent Local service owners", () => {
         createSession: () => Promise.resolve("fresh-session"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         name: "fake-agent",
         bindSessionPath: () => true,
         effectiveModel: fixtureEffectiveModel,
@@ -1036,6 +1046,7 @@ describe("persistent Local service owners", () => {
           createSession: SessionAgent["createSession"];
           deleteSession: SessionAgent["deleteSession"];
           extensions: SessionAgent["extensions"];
+          personExtensions: SessionAgent["extensions"];
           effectiveModel: typeof fixtureEffectiveModel;
           close: () => Promise<void>;
         }
@@ -1062,6 +1073,7 @@ describe("persistent Local service owners", () => {
       createSession: () => Promise.resolve("fresh-session"),
       deleteSession: () => Promise.resolve(false),
       extensions: unusedExtensions,
+      personExtensions: unusedExtensions,
       name: "fake-agent",
       bindSessionPath: () => true,
       effectiveModel: fixtureEffectiveModel,
@@ -1094,6 +1106,7 @@ describe("persistent Local service owners", () => {
         createSession: () => Promise.resolve("fresh-session"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         name: "fake-agent",
         bindSessionPath: () => true,
         effectiveModel: fixtureEffectiveModel,
@@ -1134,6 +1147,7 @@ describe("persistent Local service owners", () => {
           Promise.resolve(`owner-session-${String(++creations)}`),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         name: "fake-agent",
         bindSessionPath: () => true,
         effectiveModel: fixtureEffectiveModel,
@@ -1228,6 +1242,7 @@ describe("persistent Local service owners", () => {
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         name: "fake-agent",
         bindSessionPath: () => true,
         effectiveModel: fixtureEffectiveModel,
@@ -1407,6 +1422,7 @@ it("scopes Agent control to project stores and retains service ownership", async
       createSession: () => Promise.resolve("unused"),
       deleteSession: () => Promise.resolve(false),
       extensions: unusedExtensions,
+      personExtensions: unusedExtensions,
       name: "fake-agent",
       bindSessionPath: () => true,
       effectiveModel: fixtureEffectiveModel,
@@ -1525,6 +1541,7 @@ it.each(["corrupt", "mixed"])(
         createSession: () => Promise.resolve("unused"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         effectiveModel: fixtureEffectiveModel,
         ...fixtureModelControls,
         ...fixtureMailControls,
@@ -1691,6 +1708,7 @@ describe("an Agent creating an Agent", () => {
           createSession: () => Promise.resolve("unused"),
           deleteSession: () => Promise.resolve(false),
           extensions: unusedExtensions,
+          personExtensions: unusedExtensions,
           name: "fake-agent",
           bindSessionPath: () => true,
           effectiveModel: fixtureEffectiveModel,

@@ -2,10 +2,15 @@ import {
   FungiMessageMetaSchema,
   mergeWorkMetadata,
 } from "@fungi.computer/agar/agents";
+import { personHere } from "./private-local-work-members.js";
 import { asFailure, joinedFailure } from "./local-failure.js";
 import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
 import { ReceiverUnavailable } from "./private-local-delivery-failure.js";
-import type { OutstandingDelegation } from "@fungi.computer/shiitake/fleet";
+import {
+  delegationWorkMeta,
+  type OutstandingDelegation,
+} from "@fungi.computer/shiitake/fleet";
+import { adoptDelegatedGoal } from "@fungi.computer/shiitake-extensions/roster/conversation-agents";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
@@ -403,6 +408,8 @@ export type PrivateLocalRuntimeHost = Readonly<{
   deleteSession: SessionAgent["deleteSession"];
   /** List, resume and call this Agent's rostered extensions. */
   extensions: SessionAgent["extensions"];
+  /** Private person ingress only, never Agent or machine-link controls. */
+  personExtensions: SessionAgent["extensions"];
   /**
    * Admit mail addressed to this Agent: new work that replies to its sender,
    * or a reply authenticated against work this Agent sent. Anything else is
@@ -1607,6 +1614,8 @@ export async function createPrivateLocalTools(
         forms.extension,
         homeExtension({
           computers: {
+            // A linked machine serves no channel: every run here is the Team's own.
+            outsider: () => false,
             read: () => [
               {
                 name: "local",
@@ -2540,11 +2549,44 @@ export async function openPrivateLocalRuntimeHost(
         mail.room,
       );
       agent = host.agent;
-      acceptMail = host.acceptMail;
+      acceptMail = async (mail, meta, reply) => {
+        const accepted = await host.acceptMail(mail, meta, reply);
+        if (mail.to.sessionId === undefined && reply === undefined) {
+          const { sessionId } = accepted;
+          if (sessionId === undefined)
+            throw new Error("Sessionless mail acceptance returned no Session");
+          // All Local mail, from this folder or a link, adopts at its recipient.
+          // Acceptance already happened; a goal fault cannot mean send again.
+          try {
+            const { delegation } = FungiMessageMetaSchema.parse(
+              delegationWorkMeta(meta),
+            );
+            await adoptDelegatedGoal(host.agent.session(sessionId), {
+              text: mail.content,
+              goal: delegation?.goal,
+              commandId: accepted.commandId,
+            });
+          } catch (cause) {
+            logEvent("delegated-mail.goal", cause);
+          }
+        }
+        return accepted;
+      };
       readSettlement = host.readSettlement;
     }
 
     const sessionOwner = agent;
+    const personMeta = (extensionCommand = false) => {
+      const author = { kind: "member", id: personHere, name: "You" } as const;
+      return {
+        author: extensionCommand
+          ? {
+              ...author,
+              authority: { kind: "local", mode: readMode() } as const,
+            }
+          : author,
+      };
+    };
     const setAgentModel = async (
       input: ModelPreference,
       signal: AbortSignal,
@@ -2567,9 +2609,28 @@ export async function openPrivateLocalRuntimeHost(
       attachment?: LocalUiAttachment,
       inputSource: InputSource = "host",
     ): Session => {
+      const bound = sessionOwner
+        .withMeta(
+          inputSource === "person" ? personMeta() : undefined,
+          inputSource,
+        )
+        .session(sessionId);
       const session = localTools.bindSession(
         sessionId,
-        sessionOwner.withMeta(undefined, inputSource).session(sessionId),
+        inputSource === "person"
+          ? {
+              ...bound,
+              extension: (id) => ({
+                ...bound.extension(id),
+                call: (command, input, caller) =>
+                  sessionOwner
+                    .withMeta(personMeta(true), "person")
+                    .session(sessionId)
+                    .extension(id)
+                    .call(command, input, caller),
+              }),
+            }
+          : bound,
         attachment,
       );
       function command(
@@ -2679,6 +2740,9 @@ export async function openPrivateLocalRuntimeHost(
         return deleted;
       },
       extensions: sessionOwner.extensions,
+      get personExtensions() {
+        return sessionOwner.withMeta(personMeta(true), "person").extensions;
+      },
       prepareReload: async (change) => {
         const next = {
           installed,

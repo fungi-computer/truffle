@@ -1,5 +1,35 @@
 # @fungi.computer/truffle
 
+## 0.33.1
+
+### Patch Changes
+
+- Changes since 0.33.0:
+
+  - fix(agents): restrict unknown-work takeover to private person controls
+  - fix(agents): retain queued custody and recipient-owned goals
+  - fix(agents): attest person Resume controls across hosts
+  - fix(channels): treat every outside writer as a stranger to the owner
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.62.0
+  - @fungi.computer/approvals@0.9.0
+  - @fungi.computer/mycelium@0.6.52
+  - @fungi.computer/nacre@0.26.0
+  - @fungi.computer/session-wire@0.3.4
+  - @fungi.computer/shiitake-extensions@0.21.0
+  - @fungi.computer/shiitake@0.36.0
+  - @fungi.computer/knapsack@0.6.31
+  - @fungi.computer/veil@0.18.5
+  - @fungi.computer/graft@0.3.109
+  - @fungi.computer/zookeeper@0.2.28
+
 ## 0.33.0
 
 ### Minor Changes

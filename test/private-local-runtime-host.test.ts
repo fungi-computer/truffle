@@ -52,7 +52,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { Shiitake } from "@fungi.computer/shiitake";
-import { bindSessionExtension } from "@fungi.computer/session-wire";
+import {
+  bindAgentExtension,
+  bindSessionExtension,
+} from "@fungi.computer/session-wire";
+import { almanacContract } from "@fungi.computer/shiitake-extensions/almanac";
 import { goalContract } from "@fungi.computer/shiitake-extensions/goal";
 import { loopContract } from "@fungi.computer/shiitake-extensions/loop";
 import { openPrivateModels } from "../src/local-models.js";
@@ -364,6 +368,105 @@ function expectSidecarLocked(path: string) {
 }
 
 describe("private local RuntimeHost", () => {
+  it("keeps ordinary person's lines free of extension-only authority", async () => {
+    const root = await temporaryDirectory("member-message-meta");
+    const host = await openPrivateLocalRuntimeHost({
+      invocationRoot: root,
+      mode: "full-access",
+    });
+    try {
+      const sessionId = await host.createSession("ordinary-person");
+      const session = host.getSession(sessionId, undefined, "person");
+      await session.command({
+        type: "operator",
+        requestId: "line",
+        author: "party",
+        text: "Hello",
+      });
+      const view = await session.read();
+      expect(view.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            meta: {
+              author: {
+                kind: "member",
+                id: "person-at-this-computer",
+                name: "You",
+              },
+            },
+          }),
+        ]),
+      );
+    } finally {
+      await host.close();
+    }
+  });
+  it.each(["agent", "session"] as const)(
+    "only the Local person's %s control resumes legacy work, recording the current mode",
+    async (scope) => {
+      const root = await temporaryDirectory("member-resume");
+      const host = await openPrivateLocalRuntimeHost({
+        invocationRoot: root,
+        mode: "full-access",
+      });
+      const database = new DatabaseSync(host.databasePath);
+      try {
+        const sessionId = await host.createSession("legacy-schedule");
+        const personControl = host
+          .getSession(sessionId, undefined, "person")
+          .extension(almanacContract.id);
+        const schedules = bindAgentExtension(host, almanacContract);
+        await schedules.call("createOneShot", {
+          requestId: "old",
+          sessionId,
+          prompt: "Check the ferns",
+          dueAt: Date.now() + 3_600_000,
+        });
+        await schedules.call("pause", { scheduleId: "old" });
+        // The released producer had no sources collection. A later saved mode
+        // must be read at the person control, not captured when the runtime opened.
+        database
+          .prepare(
+            "DELETE FROM shiitake_extension_records WHERE extension_id=? AND collection='sources'",
+          )
+          .run(almanacContract.id);
+        database
+          .prepare(
+            "UPDATE private_local_identity SET mode='read-only' WHERE singleton=1",
+          )
+          .run();
+        await schedules.call("resume", { scheduleId: "old" });
+        expect(
+          database.prepare("SELECT * FROM session_work_resumptions").all(),
+        ).toHaveLength(0);
+        if (scope === "agent")
+          await host.personExtensions.call(almanacContract.id, "resume", {
+            scheduleId: "old",
+          });
+        else await personControl.call("resumeSchedule", { scheduleId: "old" });
+        const receipt = database
+          .prepare(
+            "SELECT meta_json FROM session_work_resumptions JOIN session_work_metadata USING(session_id,work_id)",
+          )
+          .get();
+        expect(receipt).toBeDefined();
+        expect(JSON.parse(String(receipt?.meta_json))).toMatchObject({
+          author: {
+            kind: "member",
+            authority: { kind: "local", mode: "read-only" },
+          },
+        });
+        await expect(schedules.call("causes", {})).resolves.toMatchObject({
+          member: 1,
+          unrecorded: 0,
+        });
+      } finally {
+        database.close();
+        await host.close();
+      }
+    },
+  );
+
   it("a deleted live folder refuses a turn with a recovery notice and keeps the conversation readable", async () => {
     const parent = await mkdtemp(
       fileURLToPath(

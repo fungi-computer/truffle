@@ -437,6 +437,7 @@ describe("Local startup selection", () => {
         createSession: () => Promise.resolve("fresh-session"),
         deleteSession: () => Promise.resolve(false),
         extensions: unusedExtensions,
+        personExtensions: unusedExtensions,
         name: "fake-agent",
         bindSessionPath: () => true,
         effectiveModel: fixtureEffectiveModel,

@@ -83,6 +83,7 @@ await runPrivateLocalService(
       createSession: agent.createSession,
       deleteSession: agent.deleteSession,
       extensions: agent.extensions,
+      personExtensions: agent.extensions,
       effectiveModel: fixtureEffectiveModel,
       ...fixtureModelControls,
       ...fixtureMailControls,

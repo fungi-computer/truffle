@@ -131,6 +131,7 @@ async function project(count: number) {
       createSession: () => Promise.resolve("main"),
       deleteSession: () => Promise.resolve(false),
       extensions: unusedExtensions,
+      personExtensions: unusedExtensions,
       effectiveModel: fixtureEffectiveModel,
       ...fixtureModelControls,
       prepareReload: async () => {
