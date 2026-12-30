@@ -1205,7 +1205,7 @@ export function createPrivateLocalModelSource(
       let modelFailure:
         | {
             message: AssistantMessage;
-            reason: string;
+            reason?: string;
             retryable: boolean;
             rejection?: ProviderRejection;
             providerError?: string;
@@ -1304,13 +1304,25 @@ export function createPrivateLocalModelSource(
               // The turn recorder obtains provider prose by exact message identity.
               result.errorMessage = aborted ? "Run cancelled" : message;
               if (!aborted) {
+                const { rejection } = evidence;
+                // Mule leaves the picture out and says so in its own words.
+                const refusedPicture =
+                  rejection?.code === "provider_rejected" &&
+                  rejection.picture === true;
+                if (refusedPicture)
+                  Object.assign(result, {
+                    modelFailure: {
+                      provider: selected.provider,
+                      cause: rejection,
+                    },
+                  });
                 modelFailure = {
                   message: result,
-                  reason: message,
                   retryable: modelFailureRetryable(evidence),
                 };
-                if (evidence.rejection !== undefined)
-                  modelFailure.rejection = evidence.rejection;
+                if (!refusedPicture) modelFailure.reason = message;
+                if (rejection !== undefined && !refusedPicture)
+                  modelFailure.rejection = rejection;
                 if (upstream?.errorMessage !== undefined)
                   modelFailure.providerError = upstream.errorMessage;
               }

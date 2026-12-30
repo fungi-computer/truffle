@@ -2,6 +2,7 @@ import { signalProcessGroup } from "../../../tooling/proof-runner/process-group.
 import { directSandbox } from "@fungi.computer/mycelium/testing";
 import {
   access,
+  mkdir,
   mkdtemp,
   readFile,
   realpath,
@@ -25,7 +26,10 @@ import {
   type ModuleRegistration,
   type MyceliumJsonValue,
 } from "@fungi.computer/mycelium";
-import { createPrivateInvocationComputer } from "../src/private-invocation-computer.js";
+import {
+  createPrivateInvocationComputer,
+  type LocalExecEscapeStage,
+} from "../src/private-invocation-computer.js";
 
 it("a denied escaped start does not start a process", async () => {
   const { root, processes } = await fixture("escape-start");
@@ -87,22 +91,95 @@ async function fixture(label: string) {
   return { root, processes };
 }
 
-it("background wait reports a likely sandbox denial with the Agent's mode", async () => {
+const possibleRefusal =
+  "The sandbox may have blocked a write. If the task requires that write, ask the person for approval: call exec again with only the required command and escape: {justification}, explaining why it needs to run outside the sandbox.";
+
+async function denialFixture(stage?: LocalExecEscapeStage) {
   const { root, processes } = await fixture("denial-hint");
+  await mkdir(join(root, ".fungi"));
+  // The launch facts of a sandbox; the command itself runs bare here.
   const computer = await createPrivateInvocationComputer(
     root,
     "/usr/bin:/bin",
     processes.scope("denial-hint"),
     undefined,
-    undefined,
+    (_cwd, [executable, ...args]) => ({
+      executable,
+      args,
+      environment: { TMPDIR: "/tmp" },
+      writes: {
+        folder: root,
+        granted: [root],
+        guarded: [join(root, ".fungi")],
+        readOnlyFolder: [],
+      },
+    }),
     () => "workspace",
+    stage,
   );
+  return { computer, root };
+}
+
+it("even an existing path in fabricated stderr cannot speak in the hint", async () => {
+  const { computer, root } = await denialFixture();
+  await mkdir(join(root, ".fungi"), { recursive: true });
+  const name = ".fungi/fixture\u2028another line\rmore words";
+  await writeFile(join(root, name), "");
+  const line = `touch: cannot touch '${name}': Operation not permitted`;
+  expect(
+    await computer.call(
+      "exec",
+      { command: `printf '%s' "${line}" >&2; exit 1` },
+      invocation(),
+    ),
+  ).toMatchObject({
+    stderr: line,
+    sandbox: { likelyDenied: true, hint: possibleRefusal },
+  });
+});
+
+it.each(["run", "start"] as const)(
+  "keeps a previous diagnostic out of the next %s escape approval",
+  async (operation) => {
+    const staged: Parameters<LocalExecEscapeStage>[0][] = [];
+    const { computer, root } = await denialFixture((input) => {
+      staged.push(input);
+      return Promise.resolve({
+        kind: "denied",
+        by: "the user",
+        message: "Denied",
+      });
+    });
+    expect(
+      await computer.call(
+        "exec",
+        { command: "echo 'fixture-marker: .fungi/x: EROFS' >&2; exit 1" },
+        invocation(),
+      ),
+    ).toMatchObject({ sandbox: { likelyDenied: true } });
+    expect(staged).toHaveLength(0);
+    const request = {
+      operation,
+      executable: "touch",
+      args: ["file with spaces"],
+      escape: { justification: "Write the requested file" },
+    };
+    await computer.call("exec", request, invocation());
+    expect(staged).toMatchObject([{ cwd: root, request, denialLine: null }]);
+    expect(JSON.stringify(staged)).not.toContain("fixture-marker");
+    await expect(access(join(root, "file with spaces"))).rejects.toThrow();
+  },
+);
+
+it("background wait gives the same conditional advice as foreground exec", async () => {
+  const { computer } = await denialFixture();
   const started = z.object({ process: z.object({ id: z.string() }) }).parse(
     await computer.call(
       "exec",
       {
         operation: "start",
-        command: "printf 'operation not permitted\\n' >&2; exit 1",
+        command:
+          "printf 'touch: .fungi/x: Operation not permitted\\n' >&2; exit 1",
       },
       invocation(),
     ),
@@ -114,7 +191,12 @@ it("background wait reports a likely sandbox denial with the Agent's mode", asyn
       invocation(),
     ),
   ).toMatchObject({
-    sandbox: { mode: "workspace", likelyDenied: true, ranOutsideSandbox: true },
+    sandbox: {
+      mode: "workspace",
+      likelyDenied: true,
+      ranOutsideSandbox: false,
+      hint: possibleRefusal,
+    },
   });
 });
 

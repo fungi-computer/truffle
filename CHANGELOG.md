@@ -1,5 +1,33 @@
 # @fungi.computer/truffle
 
+## 0.31.13
+
+### Patch Changes
+
+- Changes since 0.31.12:
+
+  - fix(local): bound sandbox refusal advice and exclude raw diagnostics
+  - fix(agents): retain refused-picture recovery across runtime and chat
+    boundaries
+  - fix(spore): end fungi run with an error when there is no whole answer
+  - fix(agents): let a chat go on after a provider refuses a picture
+  - fix(truffle): recognise a write the sandbox refused, and say how to ask
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.61.0
+  - @fungi.computer/session-wire@0.3.0
+  - @fungi.computer/shiitake-extensions@0.20.15
+  - @fungi.computer/shiitake@0.34.0
+  - @fungi.computer/knapsack@0.6.27
+  - @fungi.computer/nacre@0.25.9
+  - @fungi.computer/graft@0.3.105
+  - @fungi.computer/mycelium@0.6.48
+  - @fungi.computer/zookeeper@0.2.24
+  - @fungi.computer/veil@0.18.1
+
 ## 0.31.12
 
 ### Patch Changes

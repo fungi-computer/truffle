@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -363,6 +364,13 @@ describe("every client start ensures a service of its own build", () => {
     expect((await readServiceRegistration(directory))?.kind).toBe(
       "other-protocol",
     );
+  });
+
+  it("answers idle where no service ever ran, and creates nothing by asking", async () => {
+    const absent = join(home, "never", "service");
+    const client = createPrivateLocalServiceManager({ directory: absent });
+    expect(await client.prepareUpdate()).toEqual({ kind: "idle" });
+    await assert.rejects(stat(join(home, "never")), { code: "ENOENT" });
   });
 
   it("replaces an idle service of the previous protocol, by update or by start", async () => {

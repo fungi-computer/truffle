@@ -39,6 +39,7 @@ import { Writable } from "node:stream";
 import { createLocalFailureLogger } from "./log-event.js";
 import type { SandboxCommand } from "./private-local-containment.js";
 import type { LocalSandboxLaunch } from "./private-invocation-computer.js";
+import type { SandboxWrites } from "./private-local-sandbox-refusal.js";
 import {
   OperationRefused,
   type InvocationContext,
@@ -300,6 +301,8 @@ class ManagedProcess {
   #output = new Map<NonNullable<InvocationContext["output"]>, number>();
 
   readonly command: string;
+  /** Absent when the command ran without a sandbox. */
+  readonly writes: SandboxWrites | undefined;
 
   constructor(
     readonly spec: PrivateLocalProcessCommandSpec,
@@ -309,6 +312,7 @@ class ManagedProcess {
     readonly configRoot: PrivateLocalConfigRoot,
     launch?: SandboxCommand,
   ) {
+    this.writes = launch?.writes;
     this.command = describeCommandSpec(spec);
     this.logPath = join(logDirectory, `${this.id}.log`);
     this.#fd = openSync(this.logPath, "wx+", 0o600);
@@ -613,6 +617,12 @@ export type PrivateLocalProcessScope = Readonly<{
     sandbox?: LocalSandboxLaunch,
   ) => Promise<PrivateLocalProcess>;
   status: (id: string) => PrivateLocalProcess;
+  /** The process as started, to tell a sandbox refusal in its log. */
+  launched: (id: string) => Readonly<{
+    spec: PrivateLocalProcessCommandSpec;
+    cwd: string;
+    writes: SandboxWrites | undefined;
+  }>;
   list: () => readonly PrivateLocalProcess[];
   read: (
     id: string,
@@ -713,6 +723,7 @@ export function createPrivateLocalComputerProcesses(
         return started.snapshot();
       },
       status: (id) => find(id).snapshot(),
+      launched: (id) => find(id),
       list: () =>
         [...(scopes.get(key)?.values() ?? [])].map((r) => r.snapshot()),
       read: (id, offset, maxBytes) =>
@@ -799,6 +810,7 @@ const backgroundResult = readOutput.extend({
       mode: z.enum(["full-access", "workspace", "read-only"]),
       likelyDenied: z.boolean(),
       ranOutsideSandbox: z.boolean(),
+      hint: z.string().optional(),
     })
     .optional(),
 });

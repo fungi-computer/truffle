@@ -390,6 +390,13 @@ for (const [name, status, error, expected] of [
     { code: "failed_and_charged", message: "The model broke off." },
     "The model broke off.",
   ],
+  // Mule names the picture and leaves it out, so Local adds no reason.
+  [
+    "a picture",
+    400,
+    { code: "invalid_image", message: "Hub words" },
+    undefined,
+  ],
 ] as const)
   it(`the turn itself says why Fungi refused: ${name}`, async () => {
     const path = await signedIn();
@@ -422,6 +429,10 @@ for (const [name, status, error, expected] of [
       );
       const result = await stream.result();
       expect(acquisition.failureReason?.(result)).toBe(expected);
+      if (status === 400)
+        expect(result).toMatchObject({
+          modelFailure: { cause: { status, picture: true } },
+        });
     } finally {
       await acquisition.release();
     }

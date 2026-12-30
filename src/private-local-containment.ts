@@ -19,6 +19,10 @@ import {
 import { linuxSandboxCommand } from "./private-local-linux-sandbox.js";
 import { seatbeltCommand } from "./private-local-seatbelt.js";
 import {
+  sandboxWrites,
+  type SandboxWrites,
+} from "./private-local-sandbox-refusal.js";
+import {
   sandboxPolicy,
   linuxSandboxProfile,
   UnsafeGitMarker,
@@ -94,6 +98,8 @@ export type SandboxCommand = Readonly<{
   }>;
   /** Linux only: feed these verified bytes to fd3; never inherit arbitrary fds. */
   seccompFilter?: Uint8Array;
+  /** What this launch may write, to recognise a refusal in its output. */
+  writes: SandboxWrites;
 }>;
 
 /** Existing foreground/background owners retain process and cancellation lifetime. */
@@ -320,7 +326,11 @@ export function establishLocalSandbox(
               TMPDIR: environmentTmp,
               SSH_AUTH_SOCK: profile.sshAgentSocket,
             };
-          return { ...launch, environment };
+          return {
+            ...launch,
+            environment,
+            writes: sandboxWrites(profile, platform),
+          };
         } catch (cause) {
           throw new LocalSandboxUnavailable(sandboxUnavailableReason(cause));
         }

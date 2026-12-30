@@ -45,6 +45,12 @@ import {
 import { capturePrivateLocalConfigRoot } from "./private-local-config-root.js";
 import type { SandboxCommand } from "./private-local-containment.js";
 import type { LocalPermissionMode } from "./private-local-permission-mode.js";
+import {
+  findSandboxRefusal,
+  mergesErrorOutput,
+  sandboxRefusalHint,
+  type SandboxRefusal,
+} from "./private-local-sandbox-refusal.js";
 
 /** A Full-access launch is bare; sandboxed launches always supply a command or refuse. */
 export type LocalSandboxLaunch = (
@@ -144,6 +150,8 @@ const sandboxResult = z.strictObject({
   mode: z.enum(["full-access", "workspace", "read-only"]),
   likelyDenied: z.boolean(),
   ranOutsideSandbox: z.boolean().default(false),
+  /** Conditional advice after a possible refusal; never program output. */
+  hint: z.string().optional(),
 });
 const completedOutput = z.strictObject({
   status: z.enum(["completed", "failed"]),
@@ -329,9 +337,8 @@ function classifySandboxDiagnostic(diagnostic: string): "denial" | "other" {
 }
 
 /**
- * A hint to the model, not evidence that an operation was refused. Only the
- * sandboxed launch can carry this hint; common shell usage errors and missing
- * commands are not sandbox denials, even if their stderr mentions permissions.
+ * Words only, for a Computer built without a sandbox owner, which has no facts
+ * about paths. Native Local always has them: see `findSandboxRefusal`.
  */
 export function likelySandboxDenied(
   mode: LocalPermissionMode,
@@ -344,6 +351,16 @@ export function likelySandboxDenied(
   )
     return false;
   return classifySandboxDiagnostic(result.stderr) === "denial";
+}
+
+/** What a sandboxed command's result says about a refusal. */
+function sandboxDenial(
+  mode: LocalPermissionMode,
+  refusal: SandboxRefusal | undefined,
+) {
+  return refusal === undefined || mode === "full-access"
+    ? { likelyDenied: false }
+    : { likelyDenied: true, hint: sandboxRefusalHint() };
 }
 
 function isErrnoException(error: Error): error is NodeJS.ErrnoException {
@@ -911,22 +928,39 @@ async function execute(
   context.signal.throwIfAborted();
   const cwd = await resolveCwd(root, request.cwd);
   context.signal.throwIfAborted();
+  let launched: ReturnType<LocalSandboxLaunch>;
   const result = await runCommandAtInvocationBoundary(
     request,
     cwd,
     executionPath,
     home,
     context.signal,
-    sandbox,
+    sandbox === undefined
+      ? undefined
+      : (...launch) => (launched = sandbox(...launch)),
     context.output,
   );
+  const shell = "command" in request ? request.command : undefined;
+  const refusal =
+    launched === undefined
+      ? undefined
+      : await findSandboxRefusal(launched.writes, {
+          cwd,
+          shell,
+          failed: result.exitCode !== 0,
+          stderr: result.stderr,
+          mixed:
+            shell !== undefined && mergesErrorOutput(shell)
+              ? result.stdout
+              : "",
+        });
+  const denial =
+    sandbox === undefined
+      ? { likelyDenied: likelySandboxDenied(mode, result) }
+      : sandboxDenial(mode, refusal);
   return execOutput.parse({
     ...result,
-    sandbox: {
-      mode,
-      likelyDenied: likelySandboxDenied(mode, result),
-      ranOutsideSandbox: sandbox === undefined,
-    },
+    sandbox: { mode, ...denial, ranOutsideSandbox: sandbox === undefined },
   });
 }
 
@@ -952,7 +986,6 @@ export async function createPrivateInvocationComputer(
 ): Promise<KnapsackComputer> {
   const path = parsePrivateLocalExecPath(executionPath);
   const root = await realpath(resolve(invocationRoot));
-  let lastDenialLine: string | null = null;
   return Object.freeze({
     getCapabilities: () =>
       Promise.resolve(computerCapabilities(root, processes)),
@@ -1024,7 +1057,9 @@ export async function createPrivateInvocationComputer(
               request,
               cwd,
               mode,
-              denialLine: lastDenialLine,
+              // Diagnostics are untrusted and may contain private text. The
+              // approval owner needs only this exact request, never old output.
+              denialLine: null,
               context,
               executionPath: path,
             }),
@@ -1032,7 +1067,7 @@ export async function createPrivateInvocationComputer(
         );
       }
       if (request.operation === "run") {
-        const result = await execute(
+        const output = await execute(
           root,
           path,
           home,
@@ -1041,13 +1076,7 @@ export async function createPrivateInvocationComputer(
           sandbox,
           mode,
         );
-        lastDenialLine = result.sandbox.likelyDenied
-          ? (result.stderr
-              .split("\n")
-              .find((line) => classifySandboxDiagnostic(line) === "denial") ??
-            null)
-          : null;
-        return result;
+        return jsonValueSchema.parse(output);
       }
       if (processes !== undefined) {
         const output = await callBackgroundExec(
@@ -1059,24 +1088,26 @@ export async function createPrivateInvocationComputer(
           sandbox,
           context.output,
         );
-        return jsonValueSchema.parse(
-          "text" in output
-            ? {
-                ...output,
-                sandbox: {
-                  mode,
-                  likelyDenied: likelySandboxDenied(mode, {
-                    status: "failed",
-                    exitCode: output.process.exitCode ?? 0,
-                    stderr: output.text,
-                    stdout: "",
-                    truncated: false,
-                  }),
-                  ranOutsideSandbox: sandbox === undefined,
-                },
-              }
-            : output,
-        );
+        if (!("text" in output)) return jsonValueSchema.parse(output);
+        const { spec, cwd, writes } = processes.launched(output.process.id);
+        const refusal =
+          writes === undefined || output.process.state === "running"
+            ? undefined
+            : await findSandboxRefusal(writes, {
+                cwd,
+                shell: spec.kind === "shell" ? spec.command : undefined,
+                failed: output.process.exitCode !== 0,
+                stderr: "",
+                mixed: output.text,
+              });
+        return jsonValueSchema.parse({
+          ...output,
+          sandbox: {
+            mode,
+            ...sandboxDenial(mode, refusal),
+            ranOutsideSandbox: sandbox === undefined,
+          },
+        });
       }
       throw new Error(`Computer capability is unavailable: ${selected}`);
     },

@@ -3,6 +3,7 @@ import {
   openPrivateWritableSqliteDatabase,
   type PrivateSqliteDatabase,
 } from "./private-sqlite-owner.js";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
@@ -16,11 +17,10 @@ const ownerSchema = z.object({
 });
 export type ServiceLeaseOwner = z.infer<typeof ownerSchema>;
 
+const leasePath = (directory: string) => join(directory, "owner.sqlite");
+
 function openLease(directory: string) {
-  const database = openPrivateWritableSqliteDatabase(
-    join(directory, "owner.sqlite"),
-    0,
-  );
+  const database = openPrivateWritableSqliteDatabase(leasePath(directory), 0);
   try {
     database.exec(
       "CREATE TABLE IF NOT EXISTS service_owner (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, startedAt TEXT NOT NULL)",
@@ -59,10 +59,26 @@ async function ownerIsLive(owner: ServiceLeaseOwner): Promise<boolean> {
   }
 }
 
-/** The live claim's identity comes from SQLite, never from service.json. */
+async function leaseExists(directory: string): Promise<boolean> {
+  try {
+    await stat(leasePath(directory));
+    return true;
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      return false;
+    throw cause;
+  }
+}
+
+/**
+ * The live claim's identity comes from SQLite, never from service.json. An
+ * owner writes its claim before it serves, so without the file there is none:
+ * where no service ever ran, even the folder is missing.
+ */
 export async function readServiceLeaseOwner(
   directory: string,
 ): Promise<ServiceLeaseOwner | undefined> {
+  if (!(await leaseExists(directory))) return undefined;
   const database = openLease(directory);
   try {
     const owner = readOwner(database);
