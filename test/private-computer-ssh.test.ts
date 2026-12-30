@@ -242,6 +242,37 @@ it("names the cause of each Hub refusal, and refuses an answer that is not plain
   }
 });
 
+it("accepts the host alias the Hub answers for a hosted Computer", async () => {
+  const { credentialPath, cleanup } = await signedIn();
+  // Every hosted Computer id is `computer_` and 21 base36 characters.
+  const hostKeyAlias = "computer_0f3k9q2m7x1c5v8b4n6za.computer.fungi";
+  const answers = (alias: string) =>
+    mintPrivateComputerSshCertificate(endpoint, "computer 1", publicKey, {
+      credentialPath,
+      fetch: () =>
+        Promise.resolve(Response.json({ ...answer, hostKeyAlias: alias })),
+    });
+  try {
+    await expect(answers(hostKeyAlias)).resolves.toMatchObject({
+      hostKeyAlias,
+    });
+    for (const refused of [
+      "_computer.computer.fungi",
+      "computer_1.computer.fungi,evil",
+      "computer_1 evil.computer.fungi",
+      "computer_1.computer.fungi\nevil",
+      "computer_*.computer.fungi",
+      "computer_1%h.computer.fungi",
+      "computer_1.example.com",
+    ])
+      await expect(answers(refused)).rejects.toThrow(
+        "invalid SSH certificate response: bad hostKeyAlias.",
+      );
+  } finally {
+    await cleanup();
+  }
+});
+
 function fakeSocket() {
   const sent: Uint8Array[] = [];
   const created: { url: URL; headers: Readonly<Record<string, string>> }[] = [];

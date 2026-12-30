@@ -1160,6 +1160,7 @@ export function createPrivateLocalModelSource(
           source,
         },
         reasoning,
+        images: selected.input.includes("image"),
         label: `Shiitake · ${selected.name} (${reasoning ?? "no reasoning"}) · ${source}`,
       });
     },

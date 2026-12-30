@@ -15,6 +15,8 @@ export const privateLocalEffectiveModelSchema = z.strictObject({
   }),
   /** The resolved thinking level a run would use; absent when the model has none. */
   reasoning: thinkingLevelSchema.optional(),
+  /** Whether the model takes pictures; absent while nobody knows the model. */
+  images: z.boolean().optional(),
   label: z.string().min(1).max(640),
 });
 

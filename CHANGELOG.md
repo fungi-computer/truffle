@@ -1,5 +1,33 @@
 # @fungi.computer/truffle
 
+## 0.32.0
+
+### Minor Changes
+
+- Changes since 0.31.14:
+
+  - fix(computer): let fungi computer ssh take a hosted Computer's host alias
+  - feat(tui): attach pictures dropped, pasted or read with ctrl+v
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.61.1
+  - @fungi.computer/cordyceps@0.5.8
+  - @fungi.computer/nacre@0.25.11
+  - @fungi.computer/shiitake-extensions@0.20.17
+  - @fungi.computer/shiitake@0.34.2
+  - @fungi.computer/knapsack@0.6.29
+  - @fungi.computer/session-wire@0.3.2
+  - @fungi.computer/mycelium@0.6.50
+  - @fungi.computer/zookeeper@0.2.26
+  - @fungi.computer/graft@0.3.107
+  - @fungi.computer/veil@0.18.3
+
 ## 0.31.14
 
 ### Patch Changes

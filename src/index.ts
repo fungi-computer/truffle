@@ -29,6 +29,15 @@ export {
   type LocalStartupModel,
   type LocalStartupModelSource,
 } from "./private-local-startup-model.js";
+export {
+  fitLocalImage,
+  localImageHeader,
+  localPromptImageBound,
+  maximumLocalImageInputBytes,
+  maximumLocalImagePixels,
+  type FittedLocalImage,
+  type LocalImageBound,
+} from "./local-image-fit.js";
 export { createPrivateInvocationFilesPort } from "./private-invocation-files.js";
 export { createPrivateInvocationComputer } from "./private-invocation-computer.js";
 export { ensurePrivateLocalGitExclude } from "./private-local-git-exclude.js";

@@ -304,6 +304,7 @@ describe("/model sets the Agent's default", () => {
         const running = await first.effectiveModel("main", signal);
         expect(running.modelId).toBe("gpt-6-astra");
         expect(running.label).toContain("(high)");
+        expect(running.images).toBe(true);
         expect(await first.session.modelPreference.read()).toEqual(astraHigh);
       } finally {
         await first.close();

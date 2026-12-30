@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   fitLocalImage,
+  localImageHeader,
+  localPromptImageBound,
   maximumLocalImageInputBytes,
   maximumLocalImagePixels,
   maximumLocalImageViewBytes,
@@ -147,6 +149,31 @@ describe("fitLocalImage", () => {
     source.free();
     expect(fitted.byteLength).toBeLessThanOrEqual(maximumLocalImageViewBytes);
     expect(decoded(fitted).width).toBeLessThan(1_024);
+  });
+
+  it("fits an attached picture within 1568 px and the share of bytes named", async () => {
+    const source = image(2_000, 1_000);
+    const png = source.get_bytes();
+    source.free();
+    expect(localImageHeader(png)).toEqual({
+      mimeType: "image/png",
+      pixels: 2_000_000,
+    });
+    expect(localImageHeader(Buffer.from("words"))).toBeUndefined();
+    const roomy = await fitLocalImage(
+      "shot.png",
+      png,
+      signal,
+      localPromptImageBound(8_000_000),
+    );
+    expect(decoded(roomy.bytes).width).toBe(1_568);
+    const tight = await fitLocalImage(
+      "shot.png",
+      png,
+      signal,
+      localPromptImageBound(40_000),
+    );
+    expect(tight.bytes.byteLength).toBeLessThanOrEqual(40_000);
   });
 
   it("blends transparency over white", async () => {

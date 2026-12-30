@@ -1,5 +1,8 @@
 import { addAbortListener } from "node:events";
-import { computerMadeRoomCloseCode } from "@fungi.computer/agar/computer-contracts";
+import {
+  computerMadeRoomCloseCode,
+  computerSshHostKeyAliasSchema,
+} from "@fungi.computer/agar/computer-contracts";
 import {
   extractWWWAuthenticateParams,
   type FetchLike,
@@ -34,10 +37,7 @@ const mintSchema = z.strictObject({
     .string()
     .max(4_096)
     .regex(/^ssh-ed25519 [A-Za-z0-9+/=]+$/u),
-  hostKeyAlias: z
-    .string()
-    .max(512)
-    .regex(/^[A-Za-z0-9][A-Za-z0-9.-]*$/u),
+  hostKeyAlias: computerSshHostKeyAliasSchema,
 });
 export type ComputerSshMint = z.output<typeof mintSchema>;
 
