@@ -1,4 +1,7 @@
-import type { CapabilitySource } from "@fungi.computer/mycelium";
+import {
+  OperationRefused,
+  type CapabilitySource,
+} from "@fungi.computer/mycelium";
 import {
   AgentCreateRefused,
   type AgentControlAgent,
@@ -40,6 +43,37 @@ export type LocalArchiveRequest = Readonly<{
 }>;
 
 /**
+ * One Team this Agent is linked to: the Agent's identity there, and the other
+ * Agents it may send work. Only an Agent a person linked has one.
+ */
+export type LocalLinkedTeam = Readonly<{
+  self: Readonly<{ agentId: string; name: string }>;
+  agents: readonly Readonly<{ agentId: string; name: string }>[];
+}>;
+
+/** What a linked Agent reaches beyond its folder, read for each use. */
+export type LocalLinkedTeams = Readonly<{
+  /** Every Team of this Agent, as the Team lists it now. */
+  all: (
+    localAgentId: string,
+    signal: AbortSignal,
+  ) => Promise<readonly LocalLinkedTeam[]>;
+  /** The Team in which this Agent may address `agentId`; none for a folder Agent. */
+  reaching: (
+    localAgentId: string,
+    agentId: string,
+    signal: AbortSignal,
+  ) => Promise<LocalLinkedTeam | undefined>;
+}>;
+
+/** Reading and control stay in the folder; only work and its answer travel. */
+export function refuseBeyondFolder(): never {
+  throw new OperationRefused(
+    "That Agent is in your Team, not in this folder. Send it work with agents.send; its answer arrives here by itself.",
+  );
+}
+
+/**
  * The project's Agent directory a Local host receives. Its create names the
  * creating Agent, so the directory owner can hold the created Agent to what
  * the creator holds; its archive names who archives.
@@ -53,6 +87,7 @@ export type LocalAgentControlDirectory = Omit<
       signal: AbortSignal,
       options?: Readonly<{ archived?: boolean }>,
     ) => Promise<readonly LocalAgentControlAgent[]>;
+    linked?: LocalLinkedTeams;
     create: (
       input: LocalCreateRequest,
       signal: AbortSignal,
@@ -82,6 +117,55 @@ export type LocalAgentControlDirectory = Omit<
     ) => Promise<void>;
   }>;
 
+type FolderControl = Pick<
+  AgentControlDirectory,
+  "list" | "send" | "checkModel" | "open"
+>;
+
+/**
+ * Add the Team Agents a linked Agent may address to its own list and sends.
+ * Nothing else reaches past the folder.
+ */
+function withLinkedTeams(
+  agentId: string,
+  linked: LocalLinkedTeams,
+  folder: FolderControl,
+): FolderControl {
+  const { send, checkModel } = folder;
+  const beyond = async (target: string, signal: AbortSignal) =>
+    (await linked.reaching(agentId, target, signal)) !== undefined;
+  return {
+    list: async (signal, options) => {
+      const own = await folder.list(signal, options);
+      if (options?.archived === true) return own;
+      const teams = await linked.all(agentId, signal);
+      return [...own, ...teams.flatMap(({ agents }) => agents)];
+    },
+    open: async (target, signal) =>
+      (await beyond(target, signal))
+        ? refuseBeyondFolder()
+        : folder.open(target, signal),
+    ...(checkModel !== undefined && {
+      // The recipient's own host decides which model runs the work.
+      checkModel: async (target, signal) => {
+        if (!(await beyond(target.agentId, signal)))
+          await checkModel(target, signal);
+      },
+    }),
+    ...(send !== undefined && {
+      send: async (task, sourceSessionId, signal, invocation) => {
+        const elsewhere = await beyond(task.agentId, signal);
+        const receipt = await send(task, sourceSessionId, signal, invocation);
+        // Its Session is on another host: that host sets the goal, and its
+        // answer, not a watch from here, says when the work is done.
+        return elsewhere && receipt.status === "accepted"
+          ? { status: receipt.status, commandId: receipt.commandId }
+          : receipt;
+      },
+    }),
+  };
+}
+
 /**
  * Ordinary Agent controls bound to this authenticated creating Agent; each
  * conversation's accepted creates and sends are recorded in this Agent's own
@@ -99,11 +183,24 @@ export function createPrivateLocalAgentControl(
     () => input.agentId,
   );
   function bound(parentSessionId: string | undefined): AgentControlDirectory {
-    const { create, archive, unarchive, answer, escalate, goal, ...ordinary } =
-      input.directory;
+    const {
+      create,
+      archive,
+      unarchive,
+      answer,
+      escalate,
+      goal,
+      linked,
+      ...ordinary
+    } = input.directory;
+    const reach =
+      linked === undefined
+        ? ordinary
+        : withLinkedTeams(input.agentId, linked, ordinary);
     const by: LocalArchiver = { kind: "agent", agentId: input.agentId };
     const result: AgentControlDirectory = {
       ...ordinary,
+      ...reach,
       archive: ({ agentId }, signal) => archive({ agentId, by }, signal),
       unarchive: ({ agentId }, signal) => unarchive({ agentId, by }, signal),
       create: async (request, signal) => {

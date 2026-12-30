@@ -1,10 +1,17 @@
 import { z } from "zod";
+import {
+  localPermissionModeSchema,
+  modeWithinCeiling,
+  type LocalPermissionMode,
+} from "./private-local-permission-mode.js";
 
 const id = z.string().min(1).max(256);
 const selected = z.strictObject({
   localAgentId: id,
   databasePath: z.string().min(1).max(4096),
   name: id,
+  /** The mode a person approved for the Team's work; absent before links said. */
+  mode: localPermissionModeSchema.exactOptional(),
 });
 export const machineBindingSchema = z.strictObject({
   selection: z.number().int().min(0).max(255),
@@ -21,6 +28,8 @@ const common = z.strictObject({
   publicKey: z.base64().length(44),
   privateKey: z.base64().min(1).max(512),
   agents: z.array(selected).max(256),
+  /** Chosen by the person: any member's work, not only their own. */
+  openToTeam: z.literal(true).exactOptional(),
 });
 
 /** Private credential-file state; only public key, label and names go to Hub. */
@@ -31,11 +40,23 @@ export const localMachineEnrollmentSchema = z.discriminatedUnion("state", [
     scopeId: id,
     deviceId: id,
     bindings: z.array(machineBindingSchema).max(256),
+    /** Who linked it. A link saved without this takes no work; link again. */
+    memberId: id.exactOptional(),
   }),
 ]);
 export type LocalMachineEnrollment = z.infer<
   typeof localMachineEnrollmentSchema
 >;
+
+/**
+ * Whether an Agent may do no more now than a person approved for its link. A
+ * narrower mode is fine; a wider one, or one nobody approved, is not.
+ */
+export const withinApprovedMode = (
+  agent: LocalMachineEnrollment["agents"][number],
+  current: LocalPermissionMode,
+): boolean =>
+  agent.mode !== undefined && modeWithinCeiling(current, agent.mode);
 
 const origin = z.url().refine((value) => new URL(value).origin === value);
 export const machineEnrollmentAuthoritySchema = z.discriminatedUnion("kind", [

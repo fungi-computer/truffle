@@ -251,6 +251,8 @@ it.each(["completed", "failed", "cancelled"] as const)(
       );
       const [, reply] = userLines(settled);
       const facts = messageDelegationReply(reply?.meta);
+      if (facts?.outcome === "undeliverable")
+        throw new Error("Expected the reply of work that ran");
       // Another Agent's message: the host stamps the replying Agent's kind.
       const author = messageAuthor(reply?.meta);
       expect({ id: author?.id, kind: author?.kind }).toEqual({
@@ -345,7 +347,8 @@ it("refuses a Local reply that does not match work the parent sent", async () =>
     if (parentRuntime === undefined) throw new Error("Missing parent owner");
     const [, genuine] = userLines(await local.parent.session.read());
     const sent = messageDelegationReply(genuine?.meta);
-    if (sent === undefined) throw new Error("Missing authenticated reply");
+    if (sent === undefined || sent.outcome === "undeliverable")
+      throw new Error("Missing authenticated reply");
     const child = {
       kind: "agent",
       agentId: ids.child,

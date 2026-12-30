@@ -69,9 +69,15 @@ import {
 import type {
   PrivateLocalServiceConnection,
   PrivateLocalServiceManager,
+  PrivateLocalServiceRequestOptions,
   PrivateLocalServiceStopResult,
 } from "./private-local-service-contract.js";
 import { reapOrphanedProcessGroups } from "./private-local-process-groups.js";
+import { localLinksSchema } from "./private-local-mesh-control.js";
+export type {
+  PrivateLocalLink,
+  PrivateLocalLinks,
+} from "./private-local-mesh-control.js";
 import { terminatePrivateLocalService } from "./private-local-service-termination.js";
 import { readServiceLeaseOwner } from "./private-local-service-lease.js";
 import { privateLocalEffectiveModelSchema } from "./private-local-effective-model.js";
@@ -902,6 +908,34 @@ export function createPrivateLocalServiceManager(
   };
   const connect: PrivateLocalServiceManager["connect"] = (selection, request) =>
     openConnection("select", selection, request);
+  async function callLinks<Output>(
+    action: "read" | "join" | "remove",
+    body:
+      | Parameters<PrivateLocalServiceManager["links"]["join" | "remove"]>[0]
+      | Readonly<{ invocationRoot: string }>,
+    output: z.ZodType<Output>,
+    request: PrivateLocalServiceRequestOptions = {},
+  ): Promise<Output> {
+    const service = await start(request);
+    const timeout = AbortSignal.timeout(30_000);
+    const response = await fetch(
+      `${service.baseUrl}/service/${service.serviceId}/links/${action}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal:
+          request.signal === undefined
+            ? timeout
+            : AbortSignal.any([request.signal, timeout]),
+      },
+    );
+    const answer: unknown = await response.json();
+    if (!response.ok)
+      throw new Error(z.object({ error: z.string() }).parse(answer).error);
+    return output.parse(answer);
+  }
   const inspectResponseSchema = z.strictObject({
     diagnostics: serviceDiagnosticsStatusSchema,
     selected: selectedSchema,
@@ -910,6 +944,16 @@ export function createPrivateLocalServiceManager(
   return {
     schedules: (invocationRoot) =>
       createPrivateLocalScheduleCapability(invocationRoot, start),
+    links: {
+      read: (invocationRoot, request) =>
+        callLinks("read", { invocationRoot }, localLinksSchema, request),
+      join: async (link, request) => {
+        await callLinks("join", link, z.strictObject({}), request);
+      },
+      remove: async (link, request) => {
+        await callLinks("remove", link, z.strictObject({}), request);
+      },
+    },
     status,
     prepareUpdate,
     start,

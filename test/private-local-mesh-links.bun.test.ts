@@ -1,4 +1,6 @@
 import { expect, setSystemTime, test } from "bun:test";
+import { OperationRefused } from "@fungi.computer/mycelium";
+import { AgentArchiveRefused } from "@fungi.computer/shiitake/agent-control";
 import assert from "node:assert/strict";
 import { serve, type ServerWebSocket } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -9,6 +11,7 @@ import { z } from "zod";
 import {
   createMachineLinkPostChannel,
   machineLinkAudience,
+  machineWorkRefusalReceipt,
 } from "@fungi.computer/seam/machine-link-protocol";
 import {
   importSeamVerifiers,
@@ -403,7 +406,7 @@ test("a failed opened socket restarts backoff at its initial delay", async () =>
 });
 
 test.each(["oauth", "oyster"] as const)(
-  "%s service link uses the saved pin, shares one native connection and redials freshly",
+  "%s service link keeps a receiver outage separate from refusal and redials after disconnect",
   async (kind) => {
     const root = await mkdtemp(join(tmpdir(), "local-mesh-link-"));
     const path = join(root, "credentials.json");
@@ -495,7 +498,15 @@ test.each(["oauth", "oyster"] as const)(
     let received = 0;
     const links = createLocalMeshLinks({
       credentialPath: path,
-      receive: () => {
+      receive: (_record, envelope) => {
+        if (envelope.key === "archived")
+          return Promise.reject(
+            new AgentArchiveRefused("archived", "Agent is archived"),
+          );
+        if (envelope.key === "unmatched")
+          return Promise.reject(new OperationRefused("No pending answer"));
+        if (envelope.key === "unavailable")
+          return Promise.reject(new Error("Receiver temporarily unavailable"));
         received += 1;
         return Promise.resolve("refused");
       },
@@ -556,6 +567,18 @@ test.each(["oauth", "oyster"] as const)(
         ).toBe("refused");
       };
       await confirmClientReady();
+      const peer = [...channels.values()][0];
+      if (peer === undefined) throw new Error("Expected an open server peer");
+      for (const key of ["archived", "unmatched"])
+        expect(await peer.deliver({ ...envelope, key })).toEqual({
+          status: "refused",
+          receipt: machineWorkRefusalReceipt("removed"),
+        });
+      // An outage is not a permanent refusal and must not kill this link.
+      // No receipt leaves custody at the sender; ordinary traffic continues.
+      await assert.rejects(peer.deliver({ ...envelope, key: "unavailable" }), {
+        reason: "timed_out",
+      });
       expect(await links.deliver(pin, envelope)).toBe("refused");
       expect(signatures).toHaveLength(1);
       // Identical device, scope and private key do not authorize another
@@ -927,7 +950,13 @@ async function retainingHub(deviceId: string, teamId: string) {
         if (refused !== undefined)
           return new Response(null, { status: refused });
         bound = found[0];
-        return Response.json({ kind: "joined", deviceId, agents: [] });
+        return Response.json({
+          kind: "joined",
+          deviceId,
+          agents: [],
+          memberId: "member",
+          openToTeam: false,
+        });
       }
       if (pathname === "/api/v1/teams")
         return Response.json({

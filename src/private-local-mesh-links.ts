@@ -3,6 +3,8 @@ import {
   type PrivateLocalConfigRoot,
 } from "./private-local-config-root.js";
 import { setTimeout as delay } from "node:timers/promises";
+import { OperationRefused } from "@fungi.computer/mycelium";
+import { AgentArchiveRefused } from "@fungi.computer/shiitake/agent-control";
 import { z } from "zod";
 import type {
   PostEnvelope,
@@ -13,6 +15,7 @@ import {
   MachineLinkPostUnavailable,
   machineLinkAudience,
   machineLinkDialUrl,
+  machineWorkRefusalReceipt,
 } from "@fungi.computer/seam/machine-link-protocol";
 import {
   importSeamSigner,
@@ -26,6 +29,7 @@ import type {
   MachineEnrollmentAuthority,
 } from "./private-local-mesh-record.js";
 import { createLocalFailureLogger } from "./log-event.js";
+import { deliveryCanHeal } from "./private-local-delivery-failure.js";
 import { createMachineSignIn } from "./private-local-mesh-sign-in.js";
 
 export type EnrolledLocalMachine = Extract<
@@ -41,6 +45,11 @@ export const localMeshLinkKey = (record: EnrolledLocalMachine) =>
   ]);
 const renewEveryMs = 12 * 60 * 60_000;
 const renewRetryMs = 5 * 60_000;
+
+/** A receiver outage leaves custody at its sender, not a broken connection. */
+class PostNotCarried extends Error {
+  override readonly name = "PostNotCarried";
+}
 
 type Channel = ReturnType<typeof createMachineLinkPostChannel>;
 type ServiceLink = {
@@ -276,8 +285,33 @@ export function createLocalMeshLinks(
       send: (frame) => {
         socket.send(frame);
       },
-      receive: async (envelope) =>
-        (await current(record)) ? options.receive(record, envelope) : "refused",
+      receive: async (envelope) => {
+        if (!(await current(record))) return "refused";
+        try {
+          return await options.receive(record, envelope);
+        } catch (cause) {
+          // Domain refusals terminate this post, not its authenticated link.
+          const removed =
+            cause instanceof OperationRefused ||
+            (cause instanceof AgentArchiveRefused &&
+              cause.reason === "archived");
+          // Mail is held in order, so a letter that can never be accepted is
+          // refused. Do not turn an outage of this computer into loss.
+          if (
+            removed ||
+            (envelope.kind === "agentMail" && !deliveryCanHeal(cause))
+          ) {
+            logEvent("mesh-link.refused", cause);
+            return {
+              status: "refused",
+              receipt: machineWorkRefusalReceipt(
+                removed ? "removed" : "unacceptable",
+              ),
+            };
+          }
+          throw new PostNotCarried("Machine link post not carried", { cause });
+        }
+      },
     });
     let ping: ReturnType<typeof setInterval> | undefined;
     let pong: ReturnType<typeof setTimeout> | undefined;
@@ -343,9 +377,16 @@ export function createLocalMeshLinks(
             fail(new Error("Machine link requires text frames"));
             return;
           }
-          // EventTarget cannot await a handler. Transfer its actual outcome to
-          // the connection's awaited lifetime, never a detached dropped catch.
-          void channel.receive(text.data).then(() => undefined, fail);
+          // EventTarget cannot await. Only framing or authority failures end
+          // the link; an unacknowledged receiver outage keeps sender custody.
+          void channel.receive(text.data).then(
+            () => undefined,
+            (cause: unknown) => {
+              if (cause instanceof PostNotCarried)
+                logEvent("mesh-link.receive", cause.cause);
+              else fail(cause);
+            },
+          );
         });
       });
     } finally {

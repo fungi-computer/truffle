@@ -107,8 +107,16 @@ it("admits an addressed one-way ancestor notice as ordinary work, not a reply", 
     await expect(delegation.receive(notice)).resolves.toMatchObject({
       commandId: "notice-command",
     });
+    // The receiver names the sender from its directory.
     expect(accepted).toEqual([
-      { ...notice, meta: { ...notice.meta, workOrigin: { kind: "unknown" } } },
+      {
+        ...notice,
+        meta: {
+          ...notice.meta,
+          author: { kind: "agent", id: child.agentId, name: "Worker" },
+          workOrigin: { kind: "unknown" },
+        },
+      },
     ]);
     const mailed: BirdDogMail[] = [];
     const room = await openMail(database, {

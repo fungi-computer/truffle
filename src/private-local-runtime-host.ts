@@ -4,6 +4,7 @@ import {
 } from "@fungi.computer/agar/agents";
 import { asFailure, joinedFailure } from "./local-failure.js";
 import { assertLocalWorkingFolder } from "./private-local-working-folder.js";
+import { ReceiverUnavailable } from "./private-local-delivery-failure.js";
 import type { OutstandingDelegation } from "@fungi.computer/shiitake/fleet";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -2029,7 +2030,7 @@ export async function openPrivateLocalRuntimeHost(
             accept: (mail, meta, reply) => {
               if (acceptMail === undefined)
                 return Promise.reject(
-                  new Error("Local mail ingress is unavailable"),
+                  new ReceiverUnavailable("Local mail ingress is unavailable"),
                 );
               return acceptMail(mail, meta, reply);
             },
@@ -2698,7 +2699,9 @@ export async function openPrivateLocalRuntimeHost(
       },
       acceptMail: (mail) =>
         delegation === undefined
-          ? Promise.reject(new Error("Local mail ingress is unavailable"))
+          ? Promise.reject(
+              new ReceiverUnavailable("Local mail ingress is unavailable"),
+            )
           : delegation.receive(mail),
       pendingDelegation: () =>
         delegation === undefined

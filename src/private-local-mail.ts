@@ -3,14 +3,18 @@ import {
   BirdDogError,
   BirdDogMailSchema,
   make as makeBirdDog,
+  settlementReplies,
   type BirdDogEffect,
 } from "@fungi.computer/bird-dog/effect";
+import { ReceiverUnavailable } from "./private-local-delivery-failure.js";
 import { createPost, definePostRoute } from "@fungi.computer/carrier/post";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { PrivateSqliteDatabase } from "./private-sqlite-owner.js";
 import type { DelegationReceipt } from "@fungi.computer/session-wire";
 import type { ShiitakeOptions, SqliteOwner } from "@fungi.computer/shiitake";
+import { delegationReplyWorkMeta } from "@fungi.computer/shiitake/fleet";
+import { readLocalWorkMembers } from "./private-local-work-members.js";
 import { messageAuthor } from "@fungi.computer/agar/agents";
 import { z } from "zod";
 
@@ -68,43 +72,58 @@ export function createPrivateLocalMailRoom(
   };
   let post: ReturnType<typeof createPost<typeof routes>> | undefined;
   const runtime = () => {
-    if (post === undefined) throw new BirdDogError("Local Post is not open");
+    if (post === undefined)
+      throw new ReceiverUnavailable("Local Post is not open");
     return post;
   };
-  const mailRoom = Effect.runSync(
-    makeBirdDog({
-      now,
-      stage: (mail) =>
-        Effect.try({
-          try: () => {
-            owner.transactionSync(() => {
-              for (const event of mail) {
-                // The first staged letter retains its stable key and createdAt
-                // when a settlement is replayed before its cursor advances.
-                if (runtime().read(event.key) === undefined)
-                  runtime().send({
-                    key: event.key,
-                    kind: "mail",
-                    address: { agentId: event.to.agentId },
-                    event,
-                  });
-              }
-            });
-            if (mail.length > 0) options.scheduleWake?.(now());
-          },
-          catch: (cause) =>
-            new BirdDogError("Local mail staging is unavailable", { cause }),
+  const stage = (mail: readonly BirdDogMail[]) =>
+    Effect.try({
+      try: () => {
+        owner.transactionSync(() => {
+          for (const event of mail) {
+            // The first staged letter retains its stable key and createdAt
+            // when a settlement is replayed before its cursor advances.
+            if (runtime().read(event.key) === undefined)
+              runtime().send({
+                key: event.key,
+                kind: "mail",
+                address: { agentId: event.to.agentId },
+                event,
+              });
+          }
+        });
+        if (mail.length > 0) options.scheduleWake?.(now());
+      },
+      catch: (cause) =>
+        new BirdDogError("Local mail staging is unavailable", { cause }),
+    });
+  const mailRoom = Effect.runSync(makeBirdDog({ now, stage }));
+  /** An answer says what caused the settled work, as the Hub's own answers do. */
+  const fanOut: BirdDogEffect["fanOut"] = (settlement) =>
+    Effect.try({
+      try: () =>
+        settlementReplies(settlement, now()).map((mail) => {
+          if (mail.from.kind !== "agent") return mail;
+          const members = readLocalWorkMembers(
+            owner,
+            mail.from.sessionId,
+            settlement.meta,
+          );
+          return {
+            ...mail,
+            meta: delegationReplyWorkMeta(settlement.meta, members),
+          };
         }),
-    }),
-  );
+      catch: (cause) =>
+        new BirdDogError("invalid agent job payload", { cause }),
+    }).pipe(Effect.flatMap(stage));
   return {
     room: {
       ...mailRoom,
       fanOut: (settlement) => {
-        if (settlement.job.outcome !== "cancelled")
-          return mailRoom.fanOut(settlement);
+        if (settlement.job.outcome !== "cancelled") return fanOut(settlement);
         const author = messageAuthor(settlement.meta);
-        return mailRoom.fanOut({
+        return fanOut({
           ...settlement,
           content:
             author === undefined

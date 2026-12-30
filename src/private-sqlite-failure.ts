@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export type PrivateSqliteFailureCode =
-  "busy" | "locked" | "corrupt" | "not_a_database" | "other";
+  "busy" | "locked" | "read_only" | "corrupt" | "not_a_database" | "other";
 
 const sqliteFailureSchema = z.union([
   z
@@ -30,6 +30,8 @@ export function privateSqliteFailureCode(
       return "busy";
     case 6:
       return "locked";
+    case 8:
+      return "read_only";
     case 11:
       return "corrupt";
     case 26:

@@ -7,6 +7,7 @@ import type {
   Session,
 } from "@fungi.computer/session-wire";
 import type { PrivateLocalModelCatalog } from "./local-models.js";
+import type { PrivateLocalLinks } from "./private-local-mesh-control.js";
 import type { PrivateLocalEffectiveModel } from "./private-local-effective-model.js";
 import type { AgentStopAllResult as StopAllResult } from "@fungi.computer/agar/agents";
 import type { ServiceDiagnosticsStatus } from "./private-local-service-log.js";
@@ -184,6 +185,32 @@ export type PrivateLocalServiceManager = Readonly<{
     invocationRoot: string,
     request: Readonly<{ apply: boolean; signal?: AbortSignal | undefined }>,
   ) => Promise<readonly (string | null)[]>;
+  /**
+   * This computer's links to Teams. Only a person's command calls these: no
+   * Agent tool offers them. Each starts the service, which holds the link.
+   */
+  links: Readonly<{
+    /** The links, and the Agents of this folder that could be linked. */
+    read: (
+      invocationRoot: string,
+      options?: PrivateLocalServiceRequestOptions,
+    ) => Promise<PrivateLocalLinks>;
+    join: (
+      request: Readonly<{
+        invocationRoot: string;
+        origin: string;
+        teamId: string;
+        machineLabel: string;
+        agents: readonly string[];
+        openToTeam?: true;
+      }>,
+      options?: PrivateLocalServiceRequestOptions,
+    ) => Promise<void>;
+    remove: (
+      request: Readonly<{ origin: string; teamId: string }>,
+      options?: PrivateLocalServiceRequestOptions,
+    ) => Promise<void>;
+  }>;
   /** Throws `LocalServiceUpdated` when a live service speaks another protocol. */
   status: () => Promise<PrivateLocalServiceStatus | undefined>;
   /**

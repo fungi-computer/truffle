@@ -13,6 +13,12 @@ import {
   localMeshJoinSchema,
 } from "./private-local-mesh-enrollment.js";
 import {
+  createLocalLinkControl,
+  linkJoinRequestSchema,
+  linkReadRequestSchema,
+  linkRemoveRequestSchema,
+} from "./private-local-mesh-control.js";
+import {
   createLocalMachineEnrollmentAccount,
   registerFungiAccountOwner,
   signOutOwnedFungiAccount,
@@ -561,6 +567,36 @@ export async function runPrivateLocalService(
         await owners.refreshMesh();
         // Enrollment is not a confirmed shared connection or command receipt.
         return context.json(enrolled, 202);
+      },
+    );
+    // The three doors behind `fungi link`. A refusal is one sentence to print.
+    const links = createLocalLinkControl({ configRoot: root, owners });
+    app.post(
+      `${prefix}/links/:action{read|join|remove}`,
+      bodyLimit({ maxSize: 512 * 1024 }),
+      async (context) => {
+        const { signal } = context.req.raw;
+        const body: unknown = await context.req.json();
+        try {
+          switch (context.req.param("action")) {
+            case "join":
+              await links.join(linkJoinRequestSchema.parse(body), signal);
+              return context.json({});
+            case "remove":
+              await links.remove(linkRemoveRequestSchema.parse(body), signal);
+              return context.json({});
+            default:
+              return context.json(
+                await links.read(linkReadRequestSchema.parse(body)),
+              );
+          }
+        } catch (cause) {
+          reportFailure("service-listener.link", cause);
+          return context.json(
+            { error: cause instanceof Error ? cause.message : String(cause) },
+            400,
+          );
+        }
       },
     );
     app.post(`${prefix}/discover`, async (context) => {

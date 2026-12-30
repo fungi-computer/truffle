@@ -1,5 +1,38 @@
 # @fungi.computer/truffle
 
+## 0.33.0
+
+### Minor Changes
+
+- Changes since 0.32.0:
+
+  - fix(link): refuse a long key on any letter that is not an answer
+  - fix(link): refuse a letter the computer could only retry for seven days
+  - fix(link): refuse a letter a linked computer can never accept
+  - fix(link): name the author of received work from the sending Agent
+  - fix(link): tell the sender once when held work is refused
+  - fix(link): carry terminal refusal receipts and retry absent stores
+  - feat(link): retain personal computer links with current authority
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.61.2
+  - @fungi.computer/bird-dog@0.3.33
+  - @fungi.computer/seam@0.3.0
+  - @fungi.computer/shiitake@0.35.0
+  - @fungi.computer/knapsack@0.6.30
+  - @fungi.computer/nacre@0.25.12
+  - @fungi.computer/session-wire@0.3.3
+  - @fungi.computer/mycelium@0.6.51
+  - @fungi.computer/shiitake-extensions@0.20.18
+  - @fungi.computer/zookeeper@0.2.27
+  - @fungi.computer/graft@0.3.108
+  - @fungi.computer/veil@0.18.4
+
 ## 0.32.0
 
 ### Minor Changes

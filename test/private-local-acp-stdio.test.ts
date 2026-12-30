@@ -47,6 +47,7 @@ it("advertises terminal login and lists project Sessions through Local discovery
       },
       reload: unused,
       folderTeams: unused,
+      links: { read: unused, join: unused, remove: unused },
       status: unused,
       start: unused,
       createSession: unused,

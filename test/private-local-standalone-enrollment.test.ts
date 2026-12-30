@@ -61,6 +61,8 @@ it("joins without OAuth, sends the Oyster key once, and reopens only the device 
         scopeId: "owner-agents",
         deviceId: "device",
         agents: [],
+        memberId: "owner",
+        openToTeam: false,
       }),
     );
   });
@@ -312,6 +314,8 @@ it("an acknowledgment arriving after origin logout cannot restore the device key
         scopeId: "agents",
         deviceId: "device",
         agents: [],
+        memberId: "owner",
+        openToTeam: false,
       }),
     );
     await refused;
@@ -347,6 +351,8 @@ it.each(["joined", "refused", "transport-error"] as const)(
       scopeId: "agents",
       deviceId: "device",
       agents: [],
+      memberId: "owner",
+      openToTeam: false,
     };
     const reading = vi.fn(
       async (controller: ReadableStreamDefaultController<Uint8Array>) => {
@@ -417,6 +423,8 @@ it("refuses a loopback join body above 64 KiB without storing its acknowledgment
     scopeId: "oversized-scope-must-not-be-stored",
     deviceId: "oversized-device-must-not-be-stored",
     agents: [],
+    memberId: "owner",
+    openToTeam: false,
   });
   const server = serve(async (request, response) => {
     for await (const chunk of request) void chunk;
@@ -486,6 +494,8 @@ it.each([
             scopeId: "agents",
             deviceId: "device",
             agents: [],
+            memberId: "owner",
+            openToTeam: false,
           }),
         );
       },

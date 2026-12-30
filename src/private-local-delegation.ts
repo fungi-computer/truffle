@@ -5,6 +5,10 @@ import {
 } from "./private-local-config-root.js";
 import type { BirdDogMail } from "@fungi.computer/bird-dog";
 import { createLocalFailureLogger } from "./log-event.js";
+import {
+  refuseBeyondFolder,
+  type LocalAgentControlDirectory,
+} from "./private-local-agent-control.js";
 import type {
   Accepted,
   CancelResult,
@@ -19,10 +23,14 @@ import type {
   AgentRecallInput,
 } from "@fungi.computer/shiitake/agent-control";
 import { AgentArchiveRefused } from "@fungi.computer/shiitake/agent-control";
+import { readLocalWorkMembers } from "./private-local-work-members.js";
 import {
   agentDelegationRequestKey,
   createFleetDelegation,
-  delegationWorkMeta,
+  createWorkMembers,
+  delegationWorkMembers,
+  receivedReplyContent,
+  receivedWorkMeta,
   delegationProvenance,
   delegationReplyMeta,
   delegationSendMeta,
@@ -58,7 +66,8 @@ export function createPrivateLocalDelegation(
     agentId: string;
     configRoot?: PrivateLocalConfigRoot;
     storage: Parameters<typeof createFleetDelegation>[0]["storage"];
-    directory: Pick<AgentControlDirectory, "list" | "open">;
+    directory: Pick<AgentControlDirectory, "list" | "open"> &
+      Pick<LocalAgentControlDirectory, "linked">;
     routing: PrivateLocalMailRouting;
     /** Current Team role of this physical store, projected by its enrolled link. */
     meshAdmission?:
@@ -242,7 +251,18 @@ export function createPrivateLocalDelegation(
   ): Promise<DelegationReceipt> {
     if (invocation === undefined)
       throw new Error("Delegation requires a tool invocation");
-    const agents = await authorizedMembers(task.agentId, signal);
+    // Work for the Team leaves under this Agent's Team identity, the only one
+    // the relay admits and the one its answer comes back to.
+    const team = await input.directory.linked?.reaching(
+      input.agentId,
+      task.agentId,
+      signal,
+    );
+    const senderAgentId = team?.self.agentId ?? input.agentId;
+    const agents =
+      team === undefined
+        ? await authorizedMembers(task.agentId, signal)
+        : [team.self, ...team.agents];
     const requestId = await agentDelegationRequestKey({
       owner: { kind: "local", agentId: input.agentId },
       sourceSessionId,
@@ -251,14 +271,14 @@ export function createPrivateLocalDelegation(
     });
     signal.throwIfAborted();
     // A person reads this name where work waits on its sender.
-    const sender = agents.find(({ agentId }) => agentId === input.agentId);
+    const sender = agents.find(({ agentId }) => agentId === senderAgentId);
     const meta = delegationSendMeta(
-      { id: input.agentId, name: sender?.name ?? input.agentId },
+      { id: senderAgentId, name: sender?.name ?? senderAgentId },
       invocation.meta,
     );
     // The caller's request key owns replay, not the current model program's bytes.
     const provenance = await delegationProvenance({
-      agentId: input.agentId,
+      agentId: senderAgentId,
       sessionId: sourceSessionId,
     });
     signal.throwIfAborted();
@@ -278,6 +298,12 @@ export function createPrivateLocalDelegation(
         expiresAt: Date.now() + grantLifetimeMs,
         provenance,
         meta,
+        workMembers:
+          readLocalWorkMembers(
+            input.storage,
+            sourceSessionId,
+            invocation.meta,
+          )?.slice() ?? null,
       },
       delegation,
     );
@@ -289,6 +315,14 @@ export function createPrivateLocalDelegation(
     sourceSessionId: string,
     signal: AbortSignal,
   ): Promise<CancelResult> {
+    if (
+      (await input.directory.linked?.reaching(
+        input.agentId,
+        task.agentId,
+        signal,
+      )) !== undefined
+    )
+      refuseBeyondFolder();
     await authorizedMembers(task.agentId, signal);
     const requestId = await agentDelegationRequestKey({
       owner: { kind: "local", agentId: input.agentId },
@@ -320,6 +354,29 @@ export function createPrivateLocalDelegation(
     }
   }
 
+  /** Admit new work, and keep who asked for it before a turn can pass it on. */
+  async function acceptWork(
+    mail: BirdDogMail,
+    sender: Readonly<{ agentId: string; name: string }>,
+  ): Promise<Accepted> {
+    const meta = receivedWorkMeta(mail.meta, {
+      id: sender.agentId,
+      name: sender.name,
+    });
+    const record = (sessionId: string | undefined) => {
+      if (sessionId !== undefined && mail.from.kind === "agent")
+        createWorkMembers(input.storage).recordMail(
+          sessionId,
+          mail.from.agentId,
+          delegationWorkMembers(mail.meta),
+        );
+    };
+    record(mail.to.sessionId);
+    const accepted = await input.accept({ ...mail, meta }, meta);
+    if (mail.to.sessionId === undefined) record(accepted.sessionId);
+    return accepted;
+  }
+
   /**
    * Admit delegated work, one-way ancestor notices and authenticated replies.
    * Other reply-less mail is refused.
@@ -327,24 +384,29 @@ export function createPrivateLocalDelegation(
   async function receive(mail: BirdDogMail): Promise<Accepted> {
     const mesh = await input.meshAdmission?.(mail.to.agentId);
     if (mail.to.agentId !== input.agentId && mesh === undefined)
-      throw new Error("Local addressed mail recipient is not authorized");
+      throw new OperationRefused(
+        "Local addressed mail recipient is not authorized",
+      );
     const agents = mesh ?? (await members(new AbortController().signal));
     const sender = mail.from;
     const delegation =
       mail.replyTo.length === 0 ? fleet.authenticateReply(mail) : undefined;
     const authenticatedUndeliverable =
       delegation?.reply.outcome === "undeliverable";
-    const senderIsMember =
-      sender.kind === "agent" &&
-      agents.some(({ agentId }) => agentId === sender.agentId);
-    if (!senderIsMember && !authenticatedUndeliverable) {
+    const member =
+      sender.kind === "agent"
+        ? agents.find(({ agentId }) => agentId === sender.agentId)
+        : undefined;
+    if (member === undefined && !authenticatedUndeliverable) {
       if (
         sender.kind === "system" &&
         mail.replyTo.length === 0 &&
         mail.reply?.outcome !== "accepted"
       )
-        throw new Error("Local reply does not match work this Agent sent");
-      throw new Error("Local mail sender is outside this project");
+        throw new OperationRefused(
+          "Local reply does not match work this Agent sent",
+        );
+      throw new OperationRefused("Local mail sender is outside this project");
     }
     if (mail.replyTo.length > 0) {
       const [destination] = mail.replyTo;
@@ -354,37 +416,46 @@ export function createPrivateLocalDelegation(
         destination?.agentId !== mail.from.agentId ||
         destination.sessionId !== mail.from.sessionId
       )
-        throw new Error("Local delegated work must reply to its sender");
-      const meta = delegationWorkMeta(mail.meta);
-      return input.accept({ ...mail, meta }, meta);
+        throw new OperationRefused(
+          "Local delegated work must reply to its sender",
+        );
+      if (member === undefined)
+        throw new OperationRefused("Local mail sender is outside this project");
+      return acceptWork(mail, member);
     }
-    if (isOneWayAncestorNotice(mail)) {
-      const meta = delegationWorkMeta(mail.meta);
-      return input.accept({ ...mail, meta }, meta);
-    }
+    if (member !== undefined && isOneWayAncestorNotice(mail))
+      return acceptWork(mail, member);
     if (mail.reply?.outcome === "accepted") {
       const receipt = fleet.recordAcceptedNotice(mail);
       if (receipt === undefined)
-        throw new Error("Local acceptance notice does not match sent work");
+        throw new OperationRefused(
+          "Local acceptance notice does not match sent work",
+        );
       return receipt;
     }
     if (delegation === undefined)
-      throw new Error("Local reply does not match work this Agent sent");
+      throw new OperationRefused(
+        "Local reply does not match work this Agent sent",
+      );
     const replier = agents.find(
       ({ agentId }) => agentId === delegation.reply.agentId,
     );
     if (replier === undefined && !authenticatedUndeliverable)
-      throw new Error("Local reply sender is outside this project");
+      throw new OperationRefused("Local reply sender is outside this project");
     const meta = delegationReplyMeta(
       delegation,
       replier?.name ?? delegation.reply.agentId,
     );
+    const content = receivedReplyContent(delegation.reply, mail.content);
     const accepted = await input.accept(
-      { ...mail, meta },
+      { ...mail, content, meta },
       meta,
       delegation.reply,
     );
-    watchUnattended(accepted, mail.to.sessionId, delegation.reply);
+    fleet.recordAnswered(mail);
+    // Reminders read the sender's item in this folder; a Team Agent has none.
+    if (mesh === undefined)
+      watchUnattended(accepted, mail.to.sessionId, delegation.reply);
     return accepted;
   }
 

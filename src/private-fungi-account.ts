@@ -34,6 +34,10 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
+import {
+  encodeMachineLinkFacts,
+  type MachineLinkFacts,
+} from "@fungi.computer/seam/machine-link-protocol";
 import { z } from "zod";
 import type {
   Credential,
@@ -1506,6 +1510,8 @@ export async function signInFungiAccountWithDeviceCode(
   input: PrivateFungiAccountLoginOptions & {
     /** Shows the page and code; called once before polling starts. */
     showDeviceCode: (code: FungiDeviceCode) => void;
+    /** The link the page asks a person to approve; a plain sign-in has none. */
+    link?: MachineLinkFacts;
   },
 ): Promise<void> {
   const { endpoint, options } = await prepareSignIn(rawEndpoint, input);
@@ -1515,6 +1521,13 @@ export async function signInFungiAccountWithDeviceCode(
     options.signal,
   );
   const resource = new URL("/api/teams", endpoint.origin).href;
+  const asked = new URLSearchParams({
+    client_id: deviceClientId,
+    scope: localScopes,
+    resource,
+  });
+  if (input.link !== undefined)
+    asked.set("fungi_link", encodeMachineLinkFacts(input.link));
   const started = await fetchImpl(
     new URL("/api/auth/device/code", endpoint.origin),
     {
@@ -1523,11 +1536,7 @@ export async function signInFungiAccountWithDeviceCode(
         "Content-Type": "application/x-www-form-urlencoded",
         "User-Agent": `Fungi CLI (${process.platform}; ${process.arch})`,
       },
-      body: new URLSearchParams({
-        client_id: deviceClientId,
-        scope: localScopes,
-        resource,
-      }),
+      body: asked,
     },
   );
   if (!started.ok) {

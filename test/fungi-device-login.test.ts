@@ -182,6 +182,27 @@ it("shows the Hub's page and code, polls until approval and saves the device log
   });
 });
 
+it("asks for a link only when one is given, with every fact the page shows", async () => {
+  const answers: TokenAnswer[] = [];
+  const fake = deviceHub(answers);
+  answers.push(fake.approved);
+  const agents = [{ name: "Reviewer", mode: "workspace" as const }];
+  const link = { teamId: "team-1", machineLabel: "laptop", openToTeam: true };
+  await signInFungiAccountWithDeviceCode(hub, {
+    credentialPath,
+    fetch: fake.fetch,
+    showDeviceCode: () => undefined,
+    link: { ...link, agents },
+  });
+  const asked = fake.requests.find(
+    ({ path }) => path === "/api/auth/device/code",
+  );
+  expect(JSON.parse(asked?.body.get("fungi_link") ?? "")).toEqual({
+    ...link,
+    agents,
+  });
+});
+
 it("names a denied or expired approval and saves nothing", async () => {
   for (const [error, message] of [
     ["access_denied", "Device sign-in was denied in the browser."],

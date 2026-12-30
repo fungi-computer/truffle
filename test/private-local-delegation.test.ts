@@ -1,4 +1,5 @@
 import { messageWorkOrigin } from "@fungi.computer/agar/agents";
+import { OperationRefused } from "@fungi.computer/mycelium";
 import {
   createFleetCorrespondence,
   type AgentGrant,
@@ -9,6 +10,43 @@ import type { BirdDogMail } from "@fungi.computer/bird-dog";
 import type { CommandSettlement } from "@fungi.computer/session-wire";
 import { createNativeSqliteOwnerFixture } from "../../../packages/shiitake/test/fixtures/native-sqlite-owner.fixture.js";
 import { createPrivateLocalDelegation } from "../src/private-local-delegation.js";
+
+it("an unmatched answer is an explicit permanent refusal, not a receiver outage", async () => {
+  const fixture = createNativeSqliteOwnerFixture();
+  const delegation = createPrivateLocalDelegation({
+    agentId: "parent",
+    storage: fixture.owner,
+    directory: {
+      list: () =>
+        Promise.resolve([
+          { agentId: "parent", name: "Parent" },
+          { agentId: "child", name: "Child" },
+        ]),
+      open: () => Promise.reject(new Error("Must not open")),
+    },
+    routing: {
+      deliver: () => Promise.reject(new Error("Must not deliver")),
+      readSettlement: () => Promise.resolve(undefined),
+    },
+    accept: () => Promise.reject(new Error("Must not start a turn")),
+  });
+  try {
+    await expect(
+      delegation.receive({
+        key: "nobody-sent-this:reply:0",
+        from: { kind: "agent", agentId: "child", sessionId: "main" },
+        to: { kind: "agent", agentId: "parent", sessionId: "main" },
+        replyTo: [],
+        content: "An answer nobody requested",
+        createdAt: 1,
+        reply: { outcome: "completed", commandId: "invented" },
+      }),
+    ).rejects.toBeInstanceOf(OperationRefused);
+  } finally {
+    await delegation.close();
+    fixture.close();
+  }
+});
 
 it.each([false, true])(
   "an unanswered child item is reminded at most twice, never escalated (closing during settlement: %s)",

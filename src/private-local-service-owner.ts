@@ -54,8 +54,10 @@ import type {
   LocalAgentControlAgent,
   LocalAgentControlDirectory,
   LocalArchiveRequest,
+  LocalLinkedTeam,
+  LocalLinkedTeams,
 } from "./private-local-agent-control.js";
-import { readFile, realpath } from "node:fs/promises";
+import { access, readFile, realpath } from "node:fs/promises";
 import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
 import * as Schema from "effect/Schema";
@@ -89,14 +91,35 @@ import {
   localMeshLinkKey,
   type EnrolledLocalMachine,
 } from "./private-local-mesh-links.js";
+import { withinApprovedMode } from "./private-local-mesh-record.js";
 import {
   agentMailAddressSchema,
   machineAgentRequestSchema,
+  machineDirectoryLimit,
   machineDirectorySchema,
+  MachineLinkPostUnavailable,
+  machineAnswersOwnWork,
+  machineWorkRefusal,
+  machineWorkRefusalReceipt,
+  machineWorkRefusalText,
+  type MachineDirectoryAgent,
+  type MachineModes,
+  type MachineWorkFrom,
 } from "@fungi.computer/seam/machine-link-protocol";
-import { settlementReadableBy } from "@fungi.computer/shiitake/fleet";
+import { correlationKey } from "@fungi.computer/cairn";
+import { nameLinkingMember } from "./private-local-work-members.js";
+import { ReceiverUnavailable } from "./private-local-delivery-failure.js";
+import { FungiMessageMetaSchema } from "@fungi.computer/agar/agents";
+import { adoptDelegatedGoal } from "@fungi.computer/shiitake-extensions/roster/conversation-agents";
+import {
+  delegationWorkMeta,
+  settlementReadableBy,
+} from "@fungi.computer/shiitake/fleet";
 import { commandSettlementSchema } from "@fungi.computer/session-wire/client-wire";
-import { BirdDogMailSchema } from "@fungi.computer/bird-dog/effect";
+import {
+  birdDogKeyLeavesRoom,
+  BirdDogMailSchema,
+} from "@fungi.computer/bird-dog/effect";
 import { controlAgentScheduleWithContent } from "@fungi.computer/shiitake-extensions/schedules/client";
 import {
   localScheduleControlInputSchema,
@@ -162,6 +185,15 @@ type HeldRuntime = Readonly<{
   owner: LocalServiceRuntime;
   release: () => void;
 }>;
+
+/** Whose work this link takes, as its person chose; none when it cannot say. */
+function workFrom(record: EnrolledLocalMachine): MachineWorkFrom | undefined {
+  if (record.authority.kind === "oyster") return { kind: "owner" };
+  if (record.openToTeam === true) return { kind: "team" };
+  return record.memberId === undefined
+    ? undefined
+    : { kind: "member", memberId: record.memberId };
+}
 
 /** Pages one recipient read walks before keeping the named Session. */
 const maximumRecipientPages = 256;
@@ -350,6 +382,78 @@ export function createLocalServiceOwners(
       agents: readonly { agentId: string; name: string }[];
     }
   >();
+  /** A full list may have been cut; the link's own Agents are on its record. */
+  function rememberTeamAgents(
+    record: EnrolledLocalMachine,
+    listed: readonly MachineDirectoryAgent[],
+  ): void {
+    const own =
+      listed.length < machineDirectoryLimit
+        ? []
+        : record.bindings.flatMap(({ agentId, selection }) => {
+            const name = record.agents[selection]?.name;
+            return name === undefined ||
+              listed.some((agent) => agent.agentId === agentId)
+              ? []
+              : [{ agentId, name }];
+          });
+    meshDirectories.set(localMeshLinkKey(record), {
+      record,
+      agents: [...own, ...listed],
+    });
+  }
+  /** The mode each linked Agent has now; one that cannot be opened has none. */
+  function currentModes(record: EnrolledLocalMachine): MachineModes["agents"] {
+    return record.bindings.flatMap(({ agentId, selection }) => {
+      const saved = record.agents[selection];
+      if (saved === undefined) return [];
+      try {
+        const { mode } = readPrivateLocalAgentProfile(saved.databasePath);
+        return [{ agentId, mode }];
+      } catch {
+        // Archived, gone or from another version: it takes no work here either.
+        return [];
+      }
+    });
+  }
+  const modeReports = new Map<
+    string,
+    { stated: string | undefined; last: Promise<void> }
+  >();
+  /**
+   * Tell the Team's host the permission mode each linked Agent has now, when it
+   * is not what the host last took. This only informs: work is checked against
+   * the approved mode here too. A report that fails is made again on the next
+   * list from the host, mode change or `fungi link status`.
+   */
+  function reportModes(record: EnrolledLocalMachine): Promise<void> {
+    if (record.authority.kind !== "oauth") return Promise.resolve();
+    const key = localMeshLinkKey(record);
+    const report = modeReports.get(key) ?? {
+      stated: undefined,
+      last: Promise.resolve(),
+    };
+    modeReports.set(key, report);
+    // One at a time, each reading the mode afresh, so the last one is current.
+    report.last = report.last.then(async () => {
+      try {
+        const agents = currentModes(record);
+        const stated = JSON.stringify(agents);
+        if (report.stated === stated) return;
+        const answer = await mesh.deliver(record, {
+          key: `modes:${correlationKey()}`,
+          kind: "machineModes",
+          address: { teamId: record.scopeId, deviceId: record.deviceId },
+          event: { agents },
+        });
+        if (answer === "accepted") report.stated = stated;
+      } catch (cause) {
+        if (!(cause instanceof MachineLinkPostUnavailable))
+          logEvent("mesh-link.modes", cause);
+      }
+    });
+    return report.last;
+  }
   async function meshAdmission(localAgentId: string, recipientAgentId: string) {
     for (const { record, agents } of meshDirectories.values()) {
       const binding = record.bindings.find(
@@ -363,6 +467,89 @@ export function createLocalServiceOwners(
         return agents;
     }
     return undefined;
+  }
+  /**
+   * Ask the Team for its Agents again; false when this link is not connected.
+   * The Hub sends the list on connect and before work, so an Agent that joined
+   * in between is known only by asking. A Hub that cannot answer refuses, and
+   * the last list stands.
+   */
+  async function readTeamAgents(
+    record: EnrolledLocalMachine,
+  ): Promise<boolean> {
+    let answer: Awaited<ReturnType<typeof mesh.deliver>>;
+    try {
+      answer = await mesh.deliver(record, {
+        key: `directory:${correlationKey()}`,
+        kind: "machineDirectory",
+        address: { teamId: record.scopeId, deviceId: record.deviceId },
+        event: {},
+      });
+    } catch (cause) {
+      if (cause instanceof MachineLinkPostUnavailable) return false;
+      throw cause;
+    }
+    if (
+      answer !== "accepted" &&
+      answer !== "duplicate" &&
+      answer !== "refused" &&
+      answer.status === "accepted" &&
+      "receipt" in answer
+    )
+      rememberTeamAgents(
+        record,
+        Schema.decodeUnknownSync(machineDirectorySchema, {
+          onExcessProperty: "error",
+        })(answer.receipt).agents,
+      );
+    return true;
+  }
+  /** The Teams one linked Agent of a folder may address, from the last lists. */
+  async function linkedTeams(
+    invocationRoot: string,
+    localAgentId: string,
+    refresh: boolean,
+  ): Promise<LocalLinkedTeam[]> {
+    const teams: LocalLinkedTeam[] = [];
+    for (const [key, { record }] of meshDirectories) {
+      const binding = record.bindings.find(
+        ({ selection }) =>
+          record.agents[selection]?.localAgentId === localAgentId,
+      );
+      if (
+        record.invocationRoot !== invocationRoot ||
+        binding === undefined ||
+        !(await mesh.isCurrent(record))
+      )
+        continue;
+      if (refresh) await readTeamAgents(record);
+      const agents = meshDirectories.get(key)?.agents ?? [];
+      const self = agents.find(({ agentId }) => agentId === binding.agentId);
+      if (self === undefined) continue;
+      teams.push({
+        self,
+        // This folder's own linked Agents are already listed by their folder id.
+        agents: agents.filter(
+          ({ agentId }) =>
+            !record.bindings.some((own) => own.agentId === agentId),
+        ),
+      });
+    }
+    return teams;
+  }
+  /** What the person sees of one saved link. */
+  async function linkState(record: EnrolledLocalMachine) {
+    const connected = await readTeamAgents(record);
+    if (connected) await reportModes(record);
+    return {
+      connected,
+      agents: (
+        meshDirectories.get(localMeshLinkKey(record))?.agents ?? []
+      ).filter(
+        ({ agentId }) =>
+          !record.bindings.some((own) => own.agentId === agentId),
+      ),
+    };
   }
   const mesh = meshLinksFactory({
     configRoot,
@@ -380,10 +567,10 @@ export function createLocalServiceOwners(
         const projection = Schema.decodeUnknownSync(machineDirectorySchema, {
           onExcessProperty: "error",
         })(envelope.event);
-        meshDirectories.set(localMeshLinkKey(record), {
-          record,
-          agents: projection.agents,
-        });
+        rememberTeamAgents(record, projection.agents);
+        // The host sends its list on every connect. The report waits for its
+        // own receipt on this link, so this answer cannot wait for the report.
+        void reportModes(record);
         return "accepted";
       }
       const address = Schema.decodeUnknownSync(agentMailAddressSchema, {
@@ -396,10 +583,22 @@ export function createLocalServiceOwners(
         binding === undefined ? undefined : record.agents[binding.selection];
       if (address.scopeId !== record.scopeId || selected === undefined)
         return "refused";
-      const { owner, release } = await directory(record.invocationRoot).owner(
-        selected.localAgentId,
-        new AbortController().signal,
-      );
+      const { owner, release } = await directory(record.invocationRoot)
+        .owner(selected.localAgentId, new AbortController().signal)
+        .catch(async (cause: unknown) => {
+          // A missing enrolled store is an outage, not a confirmed removal.
+          await access(selected.databasePath);
+          // An archived or removed Agent is refused, not waited for.
+          if (
+            cause instanceof OperationRefused ||
+            (cause instanceof AgentArchiveRefused &&
+              cause.reason === "archived")
+          )
+            throw cause;
+          throw new ReceiverUnavailable("The receiving Agent did not open", {
+            cause,
+          });
+        });
       try {
         if (owner.databasePath !== selected.databasePath) return "refused";
         if (envelope.kind === "machineAgent") {
@@ -449,6 +648,31 @@ export function createLocalServiceOwners(
           )
         )
           return "refused";
+        // The Hub asked this already. This computer decides for itself too, by
+        // the choice its person saved here.
+        // The notices this computer writes are named after the letter's key.
+        const refusal =
+          machineWorkRefusal(mail, workFrom(record)) ??
+          (birdDogKeyLeavesRoom(mail) ? undefined : "unacceptable");
+        if (refusal !== undefined)
+          return {
+            status: "refused",
+            receipt: machineWorkRefusalReceipt(refusal),
+          };
+        // A person approved this Agent's mode with the link, and a wider one
+        // needs a person again. Answers to work it sent itself still arrive.
+        if (
+          record.authority.kind === "oauth" &&
+          !machineAnswersOwnWork(mail) &&
+          !withinApprovedMode(
+            selected,
+            readPrivateLocalAgentProfile(selected.databasePath).mode,
+          )
+        )
+          return {
+            status: "refused",
+            receipt: machineWorkRefusalReceipt("wider_mode"),
+          };
         const sessionlessAcceptance = mail.to.sessionId === undefined;
         // Only select the physical store here. Never bypass that runtime's
         // recipient/sender admission; request keys make acceptance replay-safe.
@@ -456,8 +680,25 @@ export function createLocalServiceOwners(
         const command = await admitted(owner, () =>
           owner.acceptMail(addressed),
         );
-        if (sessionlessAcceptance && command.sessionId === undefined)
-          throw new Error("Sessionless mail acceptance returned no Session");
+        if (sessionlessAcceptance) {
+          const { sessionId } = command;
+          if (sessionId === undefined)
+            throw new Error("Sessionless mail acceptance returned no Session");
+          // The sender cannot reach this Session, so its goal is set here. The
+          // work is already accepted: a failed goal must not send it again.
+          try {
+            const { delegation } = FungiMessageMetaSchema.parse(
+              delegationWorkMeta(mail.meta),
+            );
+            await adoptDelegatedGoal(owner.getSession(sessionId), {
+              text: mail.content,
+              goal: delegation?.goal,
+              commandId: command.commandId,
+            });
+          } catch (cause) {
+            logEvent("mesh-mail.goal", cause);
+          }
+        }
         return { status: "accepted", receipt: command };
       } finally {
         release();
@@ -819,7 +1060,7 @@ export function createLocalServiceOwners(
   }
 
   function ensureRunning() {
-    if (stopping) throw new Error("Local service is stopping");
+    if (stopping) throw new ReceiverUnavailable("Local service is stopping");
   }
 
   /** Count one use of an open store until its release; any use resets idleness. */
@@ -1286,6 +1527,14 @@ export function createLocalServiceOwners(
       );
       // Only a request that got its Session may change the Agent's mode.
       if (mode !== undefined) owner.setMode(mode);
+      if (selection.mode !== undefined)
+        for (const { record } of meshDirectories.values())
+          if (
+            record.agents.some(
+              ({ databasePath }) => databasePath === owner.databasePath,
+            )
+          )
+            void reportModes(record);
       return {
         ...selected(
           owner,
@@ -1350,25 +1599,49 @@ export function createLocalServiceOwners(
             ),
         );
         if (remote !== undefined) {
-          if (!remote.agents.some((agent) => agent.agentId === mail.to.agentId))
+          // The host decides about an Agent that a full list may leave out.
+          if (
+            remote.agents.length < machineDirectoryLimit &&
+            !remote.agents.some((agent) => agent.agentId === mail.to.agentId)
+          )
             throw new Error("Mesh mail recipient is outside this Team");
-          const result = await mesh.deliver(remote.record, {
-            key: mail.key,
-            kind: "agentMail",
-            address: {
-              scopeId: remote.record.scopeId,
-              agentId: mail.to.agentId,
-            },
-            event: mail,
-          });
+          const { meta: stated, ...unsigned } = mail;
+          const meta = nameLinkingMember(stated, remote.record.memberId);
+          const result = await mesh
+            .deliver(remote.record, {
+              key: mail.key,
+              kind: "agentMail",
+              address: {
+                scopeId: remote.record.scopeId,
+                agentId: mail.to.agentId,
+              },
+              event: meta === undefined ? unsigned : { ...unsigned, meta },
+            })
+            .catch((cause: unknown) => {
+              throw cause instanceof MachineLinkPostUnavailable
+                ? new OperationRefused(
+                    "Your Team did not take this work: this computer is not connected, or that Agent is no longer linked. Check fungi link status, then send it again with the same requestId.",
+                    { cause },
+                  )
+                : cause;
+            });
           if (
             result === "accepted" ||
             result === "duplicate" ||
             result === "refused" ||
             !("receipt" in result) ||
             result.status === "refused"
-          )
+          ) {
+            const refusal =
+              result !== "accepted" &&
+              result !== "duplicate" &&
+              result !== "refused" &&
+              "receipt" in result
+                ? machineWorkRefusalText(result.receipt)
+                : undefined;
+            if (refusal !== undefined) throw new OperationRefused(refusal);
             throw new Error("Mesh recipient did not return command acceptance");
+          }
           return parseDelegationReceipt(JSON.stringify(result.receipt));
         }
         const { owner, release } = await control.owner(
@@ -1713,7 +1986,31 @@ export function createLocalServiceOwners(
         pruneGate(databasePath);
       }
     }
+    const linked: LocalLinkedTeams = {
+      all: (localAgentId, signal) => {
+        signal.throwIfAborted();
+        return linkedTeams(invocationRoot, localAgentId, true);
+      },
+      reaching: async (localAgentId, agentId, signal) => {
+        signal.throwIfAborted();
+        const holds = ({ agents }: LocalLinkedTeam) =>
+          agents.some((agent) => agent.agentId === agentId);
+        const known = await linkedTeams(invocationRoot, localAgentId, false);
+        const team = known.find(holds);
+        // Ask again only for an Agent neither the last list nor the folder has.
+        if (
+          team !== undefined ||
+          known.length === 0 ||
+          (await targets(signal, "all")).has(agentId)
+        )
+          return team;
+        return (await linkedTeams(invocationRoot, localAgentId, true)).find(
+          holds,
+        );
+      },
+    };
     return {
+      linked,
       targets,
       owner: admittedOwner,
       answer: answerAsSender,
@@ -1857,6 +2154,7 @@ export function createLocalServiceOwners(
               folder: childFolder.folder,
               agentControl: directory(invocationRoot),
               mail: mailRouting(invocationRoot),
+              meshAdmission,
               onExecRuleMatch,
               onExecApprovalDecision,
               onSandboxFailure,
@@ -2399,6 +2697,7 @@ export function createLocalServiceOwners(
   return {
     prepareUpdate,
     refreshMesh: mesh.refresh,
+    linkState,
     signedIn: mesh.signedIn,
     createSession,
     select,
