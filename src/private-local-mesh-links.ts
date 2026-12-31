@@ -24,9 +24,10 @@ import {
   unsignedPayload,
 } from "@fungi.computer/seam";
 import { createLocalMachineEnrollmentAccount } from "./private-fungi-account.js";
-import type {
-  LocalMachineEnrollment,
-  MachineEnrollmentAuthority,
+import {
+  localMachineEnrollmentSchema,
+  type LocalMachineEnrollment,
+  type MachineEnrollmentAuthority,
 } from "./private-local-mesh-record.js";
 import { createLocalFailureLogger } from "./log-event.js";
 import { deliveryCanHeal } from "./private-local-delivery-failure.js";
@@ -135,12 +136,50 @@ export function createLocalMeshLinks(
   async function current(record: EnrolledLocalMachine) {
     const saved = await account.read();
     const { authority, ...pin } = record;
+    const stated = JSON.stringify(localMachineEnrollmentSchema.parse(pin));
     return saved.some(
       (source) =>
         source.kind === authority.kind &&
         source.origin === authority.origin &&
         source.enrollments.some(
-          (candidate) => JSON.stringify(candidate) === JSON.stringify(pin),
+          (candidate) =>
+            JSON.stringify(localMachineEnrollmentSchema.parse(candidate)) ===
+            stated,
+        ),
+    );
+  }
+
+  /** Metadata can refresh; only the device and the sending Agent's binding own finality. */
+  async function retainsIdentity(
+    record: EnrolledLocalMachine,
+    senderAgentId: string | undefined,
+  ): Promise<boolean> {
+    const binding = record.bindings.find(
+      ({ agentId }) => agentId === senderAgentId,
+    );
+    const localAgentId =
+      binding === undefined
+        ? undefined
+        : record.agents[binding.selection]?.localAgentId;
+    if (senderAgentId !== undefined && localAgentId === undefined) return false;
+    const saved = await account.read();
+    return saved.some(
+      (source) =>
+        source.kind === record.authority.kind &&
+        source.origin === record.authority.origin &&
+        source.enrollments.some(
+          (candidate) =>
+            candidate.state === "enrolled" &&
+            candidate.scopeId === record.scopeId &&
+            candidate.deviceId === record.deviceId &&
+            candidate.publicKey === record.publicKey &&
+            (senderAgentId === undefined ||
+              candidate.bindings.some(
+                (current) =>
+                  current.agentId === senderAgentId &&
+                  candidate.agents[current.selection]?.localAgentId ===
+                    localAgentId,
+              )),
         ),
     );
   }
@@ -148,9 +187,7 @@ export function createLocalMeshLinks(
   async function isCurrent(record: EnrolledLocalMachine): Promise<boolean> {
     const link = links.get(localMeshLinkKey(record));
     return (
-      link !== undefined &&
-      !link.stop.signal.aborted &&
-      (await current(link.record))
+      link !== undefined && !link.stop.signal.aborted && (await current(record))
     );
   }
 
@@ -502,10 +539,28 @@ export function createLocalMeshLinks(
   return {
     refresh,
     isCurrent,
-    deliver: async (record: EnrolledLocalMachine, envelope: PostEnvelope) => {
+    /** Agent mail supplies its frozen sender; control posts are device-owned. */
+    deliver: async (
+      record: EnrolledLocalMachine,
+      envelope: PostEnvelope,
+      senderAgentId?: string,
+    ) => {
+      if (!(await current(record))) {
+        if (!(await retainsIdentity(record, senderAgentId)))
+          throw new OperationRefused(
+            "This machine link was removed or replaced",
+          );
+        // Refresh must re-pin metadata before this letter tries again; it must
+        // not borrow a channel pinned to a different mode, member or Agent list.
+        throw new MachineLinkPostUnavailable({ reason: "closed" });
+      }
       const link = links.get(localMeshLinkKey(record));
       const channel = link?.channel;
-      if (channel === undefined || !(await isCurrent(record))) {
+      if (
+        link === undefined ||
+        channel === undefined ||
+        link.stop.signal.aborted
+      ) {
         // An unavailable send is Carrier's retry, not authority to retire a
         // service-owned link while its redial is waiting.
         throw new MachineLinkPostUnavailable({ reason: "closed" });

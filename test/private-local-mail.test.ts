@@ -22,6 +22,8 @@ import {
 import { createPrivateSqliteOwner } from "../src/private-sqlite-owner.js";
 import { createPrivateLocalDelegation } from "../src/private-local-delegation.js";
 import { MachineLinkPostUnavailable } from "@fungi.computer/seam/machine-link-protocol";
+import { OperationRefused } from "@fungi.computer/mycelium";
+import { ShiitakeError } from "@fungi.computer/session-wire";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -46,8 +48,12 @@ async function openMail(
     readJob: watchdog.read,
     tickConcurrent: watchdog.tickConcurrent,
   });
+  const postMail = mail.room.postMail;
+  if (postMail === undefined)
+    throw new Error("Local's Post room must stage mail");
   return {
     ...mail.room,
+    postMail,
     tick: watchdog.tickConcurrent,
     wakeState: watchdog.wakeState,
   };
@@ -63,6 +69,117 @@ const child = {
   agentId: "child-agent",
   sessionId: "main",
 } as const;
+
+it.each([
+  [
+    "authority refusal",
+    () => new OperationRefused("Agent is outside this project"),
+  ],
+  [
+    "closed addressed Session",
+    () =>
+      new ShiitakeError("contract", "closed", "Session target is unavailable"),
+  ],
+] as const)(
+  "ends a permanent %s and releases the next unchanged letter",
+  async (_name, failure) => {
+    const database = new DatabaseSync(":memory:");
+    const attempted: string[] = [];
+    const room = await openMail(database, {
+      now: () => 100,
+      deliver: (mail) => {
+        attempted.push(mail.key);
+        if (mail.key === "old:report:command:0")
+          return Promise.reject(failure());
+        return Promise.resolve({
+          status: "accepted",
+          commandId: "fresh-command",
+        });
+      },
+    });
+    try {
+      for (const key of ["old:report:command:0", "fresh:reply:0"])
+        await Effect.runPromise(
+          room.postMail({
+            key,
+            from: child,
+            to: parent,
+            replyTo: [],
+            content: "Synthetic answer",
+            createdAt: 1,
+          }),
+        );
+      await room.tick();
+      await room.tick();
+      expect(attempted).toEqual(["old:report:command:0", "fresh:reply:0"]);
+      expect(
+        database
+          .prepare(
+            "SELECT json_extract(value,'$.state') AS state,json_extract(value,'$.reason') AS reason FROM carrier_post_rows WHERE key=?",
+          )
+          .get("post:old:report:command:0"),
+      ).toMatchObject({
+        state: "dead",
+        reason: "refused",
+      });
+      expect(await hasPrivateLocalPendingMail(database)).toBe(false);
+    } finally {
+      database.close();
+    }
+  },
+);
+
+it.each([
+  [
+    "reconnect refusal",
+    () =>
+      new OperationRefused("Reconnect is not confirmed", {
+        cause: new MachineLinkPostUnavailable({ reason: "closed" }),
+      }),
+  ],
+  [
+    "runtime closure",
+    () => new ShiitakeError("runtime", "closed", "Service is stopping"),
+  ],
+  ["unclassified failure", () => new Error("Unclassified receiver failure")],
+] as const)(
+  "retains custody and conversation order during %s",
+  async (_name, failure) => {
+    vi.spyOn(Date, "now").mockReturnValue(100);
+    const database = new DatabaseSync(":memory:");
+    const attempted: string[] = [];
+    const room = await openMail(database, {
+      now: () => 100,
+      deliver: (mail) => {
+        attempted.push(mail.key);
+        return Promise.reject(failure());
+      },
+    });
+    try {
+      for (const key of ["old:report:command:0", "fresh:reply:0"])
+        await Effect.runPromise(
+          room.postMail({
+            key,
+            from: child,
+            to: parent,
+            replyTo: [],
+            content: "Synthetic answer",
+            createdAt: 1,
+          }),
+        );
+      await room.tick();
+      await room.tick();
+      expect(attempted).toEqual(["old:report:command:0"]);
+      expect(await hasPrivateLocalPendingMail(database)).toBe(true);
+      expect(await room.wakeState(100)).toEqual({
+        pending: false,
+        nextWakeAt: 2100,
+      });
+    } finally {
+      database.close();
+    }
+  },
+);
 
 it("admits an addressed one-way ancestor notice as ordinary work, not a reply", async () => {
   const root = await mkdtemp(join(tmpdir(), "fungi-local-ancestor-notice-"));
@@ -418,16 +535,12 @@ it("reopens and forwards a staged acceptance notice from the durable local outbo
   };
   const firstDatabase = new DatabaseSync(path);
   const first = await openMail(firstDatabase, options);
-  if (first.postMail === undefined)
-    throw new Error("The local mail outbox cannot stage authored mail");
   await Effect.runPromise(first.postMail(notice));
   firstDatabase.close();
 
   const reopenedDatabase = new DatabaseSync(path);
   const reopened = await openMail(reopenedDatabase, options);
   try {
-    if (reopened.postMail === undefined)
-      throw new Error("The reopened local mail outbox cannot stage mail");
     await Effect.runPromise(reopened.postMail({ ...notice, createdAt: 200 }));
     await reopened.tick();
     await reopened.tick();

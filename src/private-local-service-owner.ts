@@ -1599,7 +1599,7 @@ export function createLocalServiceOwners(
           const result = await Effect.runPromise(
             Effect.retry(
               Effect.tryPromise({
-                try: () => mesh.deliver(remote.record, envelope),
+                try: () => mesh.deliver(remote.record, envelope, senderAgentId),
                 catch: (cause) => cause,
               }),
               {
@@ -1616,23 +1616,20 @@ export function createLocalServiceOwners(
                 )
               : cause;
           });
-          if (
-            result === "accepted" ||
-            result === "duplicate" ||
-            result === "refused" ||
-            !("receipt" in result) ||
-            result.status === "refused"
-          ) {
-            const refusal =
-              result !== "accepted" &&
-              result !== "duplicate" &&
-              result !== "refused" &&
-              "receipt" in result
-                ? machineWorkRefusalText(result.receipt)
-                : undefined;
-            if (refusal !== undefined) throw new OperationRefused(refusal);
+          // A transport acknowledgement is not an Agent's admission receipt.
+          if (result === "accepted" || result === "duplicate")
             throw new Error("Mesh recipient did not return command acceptance");
+          if (result === "refused" || result.status === "refused") {
+            const refusal =
+              result === "refused" || !("receipt" in result)
+                ? undefined
+                : machineWorkRefusalText(result.receipt);
+            throw new OperationRefused(
+              refusal ?? "The Agent refused this mail",
+            );
           }
+          if (!("receipt" in result))
+            throw new Error("Mesh recipient did not return command acceptance");
           return parseDelegationReceipt(JSON.stringify(result.receipt));
         }
         const { owner, release } = await control.owner(

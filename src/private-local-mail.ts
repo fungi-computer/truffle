@@ -6,7 +6,12 @@ import {
   settlementReplies,
   type BirdDogEffect,
 } from "@fungi.computer/bird-dog/effect";
-import { ReceiverUnavailable } from "./private-local-delivery-failure.js";
+import {
+  deliveryCanHeal,
+  ReceiverUnavailable,
+} from "./private-local-delivery-failure.js";
+import { OperationRefused } from "@fungi.computer/mycelium";
+import { ShiitakeError } from "@fungi.computer/session-wire";
 import { createPost, definePostRoute } from "@fungi.computer/carrier/post";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -19,7 +24,7 @@ import { messageAuthor } from "@fungi.computer/agar/agents";
 import { z } from "zod";
 
 export type PrivateLocalMailOptions = Readonly<{
-  /** Admit one reply at its addressed Agent; a rejection retries later. */
+  /** Admit one reply; final refusals end it, while outages retain custody. */
   deliver: (mail: BirdDogMail) => Promise<DelegationReceipt>;
   scheduleWake?: (at: number) => void;
   now?: () => number;
@@ -63,7 +68,22 @@ export function createPrivateLocalMailRoom(
               throw new BirdDogError(
                 "Local mail recipient does not match its address",
               );
-            await options.deliver(mail);
+            try {
+              await options.deliver(mail);
+            } catch (cause) {
+              // Preserve a final domain refusal at the Post boundary. A
+              // reconnect diagnostic can wrap a transport outage in the same
+              // exception class, so that one must retain custody and retry.
+              if (
+                (cause instanceof OperationRefused &&
+                  !deliveryCanHeal(cause)) ||
+                (cause instanceof ShiitakeError &&
+                  cause.boundary === "contract" &&
+                  cause.cause === "closed")
+              )
+                return "refused";
+              throw cause;
+            }
             return "accepted";
           },
         }),

@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { OperationRefused } from "@fungi.computer/mycelium";
 import { MachineLinkPostUnavailable } from "@fungi.computer/seam/machine-link-protocol";
 import type {
   PostDeliveryResult,
@@ -502,6 +503,38 @@ async function linkedArea(
     },
   };
 }
+
+it.each([
+  "refused",
+  { status: "refused", receipt: { diagnostic: "opaque final receipt" } },
+] as const)(
+  "preserves a final Post refusal as a permanent mail-routing refusal (%j)",
+  async (answer) => {
+    const area = await linkedArea();
+    try {
+      await area.list([
+        { agentId: "agent_mine", name: "Mine" },
+        { agentId: "far", name: "Far" },
+      ]);
+      area.answerWith(answer);
+      await expect(
+        area.routing().deliver({
+          key: "finally-refused-letter",
+          from: { kind: "agent", agentId: "agent_mine", sessionId: "main" },
+          to: { kind: "agent", agentId: "far", sessionId: "far-session" },
+          replyTo: [],
+          content: "Synthetic report",
+          createdAt: 1,
+        }),
+      ).rejects.toBeInstanceOf(OperationRefused);
+      expect(area.sent.filter(({ kind }) => kind === "agentMail")).toHaveLength(
+        1,
+      );
+    } finally {
+      await area.close();
+    }
+  },
+);
 
 it("retries a short link drop with the frozen letter, not a new request identity", async () => {
   const area = await linkedArea();

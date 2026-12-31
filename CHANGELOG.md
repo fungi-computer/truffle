@@ -1,5 +1,27 @@
 # @fungi.computer/truffle
 
+## 0.34.3
+
+### Patch Changes
+
+- Changes since 0.34.2:
+
+  - fix(agents): retain linked mail across enrollment refreshes
+  - fix(agents): settle permanently refused linked mail
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.64.1
+  - @fungi.computer/cordyceps@0.6.2
+  - @fungi.computer/shiitake@0.36.5
+  - @fungi.computer/knapsack@0.7.3
+  - @fungi.computer/nacre@0.28.1
+  - @fungi.computer/session-wire@0.3.8
+  - @fungi.computer/shiitake-extensions@0.23.2
+  - @fungi.computer/zookeeper@0.2.33
+  - @fungi.computer/graft@0.3.113
+
 ## 0.34.2
 
 ### Patch Changes

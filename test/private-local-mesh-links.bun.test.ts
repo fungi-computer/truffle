@@ -11,6 +11,7 @@ import { z } from "zod";
 import {
   createMachineLinkPostChannel,
   machineLinkAudience,
+  MachineLinkPostUnavailable,
   machineWorkRefusalReceipt,
 } from "@fungi.computer/seam/machine-link-protocol";
 import {
@@ -26,7 +27,10 @@ import {
   registerFungiAccountOwner,
   signOutOwnedFungiAccount,
 } from "../src/private-fungi-account.js";
-import { createLocalMeshLinks } from "../src/private-local-mesh-links.js";
+import {
+  createLocalMeshLinks,
+  type EnrolledLocalMachine,
+} from "../src/private-local-mesh-links.js";
 import { readMachineSignInNotice } from "../src/private-local-mesh-sign-in.js";
 
 async function until(check: () => boolean) {
@@ -537,14 +541,21 @@ test.each(["oauth", "oyster"] as const)(
           deviceId,
           publicKey,
           privateKey,
-          agents: [],
-          bindings: [],
+          agents: [
+            {
+              localAgentId: "local-sender",
+              databasePath: join(root, "sender.sqlite"),
+              name: "Sender",
+              mode: "workspace",
+            },
+          ],
+          bindings: [{ selection: 0, agentId: "hub-sender" }],
         },
       ]);
       const record = (await account.read())[0]?.enrollments[0];
       if (record?.state !== "enrolled")
         throw new Error("Missing native device pin");
-      const pin = { ...record, authority: { kind, origin: issuer } };
+      let pin = { ...record, authority: { kind, origin: issuer } };
       await Promise.all([links.refresh(), links.refresh()]);
       await until(() => channels.size === 1);
       const envelope = {
@@ -589,17 +600,80 @@ test.each(["oauth", "oyster"] as const)(
       };
       expect(await links.isCurrent(foreign)).toBe(false);
       await assert.rejects(links.deliver(foreign, envelope), {
+        name: "OperationRefused",
+      });
+      const previousEnrollment = { ...pin, requestId: "previous-enrollment" };
+      expect(await links.isCurrent(previousEnrollment)).toBe(false);
+      await assert.rejects(links.deliver(previousEnrollment, envelope), {
         reason: "closed",
       });
       expect(await links.isCurrent(pin)).toBe(true);
       expect(signatures).toHaveLength(1);
+      const letter = {
+        key: "unchanged-sender-letter",
+        kind: "agentMail",
+        address: { scopeId: teamId, agentId: "hub-recipient" },
+        event: {
+          key: "unchanged-sender-letter",
+          from: { kind: "agent", agentId: "hub-sender", sessionId: "main" },
+          to: { kind: "agent", agentId: "hub-recipient", sessionId: "target" },
+          replyTo: [],
+          content: "Synthetic answer",
+          createdAt: 1,
+        },
+      };
+      const updates: readonly ((
+        pin: EnrolledLocalMachine,
+      ) => EnrolledLocalMachine)[] = [
+        (pin) => ({
+          ...pin,
+          agents: pin.agents.map((agent) => ({ ...agent, mode: "read-only" })),
+        }),
+        (pin) => ({ ...pin, memberId: "rebound-member" }),
+        (pin) => ({
+          ...pin,
+          agents: [
+            ...pin.agents,
+            {
+              localAgentId: "local-added",
+              databasePath: join(root, "added.sqlite"),
+              name: "Added",
+              mode: "workspace",
+            },
+          ],
+          bindings: [...pin.bindings, { selection: 1, agentId: "hub-added" }],
+        }),
+      ];
+      for (const update of updates) {
+        const changed = update(pin);
+        const { authority, ...saved } = changed;
+        const before = signatures.length;
+        await account.update(authority, () => [saved]);
+        await assert.rejects(
+          links.deliver(pin, letter, "hub-sender"),
+          (cause: unknown) =>
+            cause instanceof MachineLinkPostUnavailable &&
+            cause.reason === "closed",
+        );
+        await links.refresh();
+        await until(
+          () => signatures.length === before + 1 && channels.size === 1,
+        );
+        await confirmClientReady();
+        // Retry the original envelope, not a recreated letter, using the
+        // refreshed pin that the existing mail route will observe.
+        expect(await links.deliver(changed, letter, "hub-sender")).toBe(
+          "refused",
+        );
+        pin = changed;
+      }
       for (const socket of channels.keys())
         socket.close(1012, "receiver restart");
-      await until(() => signatures.length === 2 && channels.size === 1);
+      await until(() => signatures.length === 5 && channels.size === 1);
       expect(signatures[0]).not.toBe(signatures[1]);
       await confirmClientReady();
       expect(await links.deliver(pin, envelope)).toBe("refused");
-      expect(received).toBe(2);
+      expect(received).toBe(5);
       // Removing the shared credential is the completed logout boundary. The
       // already-open connection must not retain its former authority.
       if (kind === "oauth") {
@@ -622,18 +696,18 @@ test.each(["oauth", "oyster"] as const)(
       } else {
         await until(() => channels.size === 0);
       }
-      expect(received).toBe(2);
+      expect(received).toBe(5);
       for (const socket of channels.keys())
         socket.close(1012, "restart after logout");
       await until(() => channels.size === 0);
       await delay(1100);
-      expect(signatures).toHaveLength(2);
+      expect(signatures).toHaveLength(5);
       await assert.rejects(
         links.deliver(pin, {
           ...envelope,
           key: "new-outbound-after-logout",
         }),
-        { reason: "closed" },
+        { name: "OperationRefused" },
       );
       await links.close();
       await until(() => channels.size === 0);
@@ -1233,5 +1307,182 @@ test("stopping does not wait for a sign-in renewal, which still saves its token"
     setSystemTime();
     await links.close();
     await hub.close();
+  }
+});
+
+test.each([
+  "Agent mode changed",
+  "Agent mode added",
+  "member rebound",
+  "Agent added",
+  "other Agent removed",
+  "binding selection reordered",
+  "scope replaced",
+  "device replaced",
+  "key replaced",
+  "sender Hub binding replaced",
+  "sender Local binding replaced",
+  "sender binding removed",
+  "enrollment removed",
+] as const)("enrollment update: %s", async (change) => {
+  const root = await mkdtemp(join(tmpdir(), "local-mesh-metadata-"));
+  const path = join(root, "credentials.json");
+  const keys = await crypto.subtle.generateKey("Ed25519", true, [
+    "sign",
+    "verify",
+  ]);
+  if (!("privateKey" in keys)) throw new Error("Expected a device key pair");
+  const encode = (bytes: ArrayBuffer) =>
+    btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const authority = { kind: "oyster" as const, origin: "https://mesh.example" };
+  const record: Omit<EnrolledLocalMachine, "authority"> = {
+    state: "enrolled",
+    requestId: "same-device",
+    target: { kind: "oyster" },
+    invocationRoot: root,
+    machineLabel: "Synthetic",
+    publicKey: encode(await crypto.subtle.exportKey("raw", keys.publicKey)),
+    privateKey: encode(await crypto.subtle.exportKey("pkcs8", keys.privateKey)),
+    scopeId: "scope",
+    deviceId: "device",
+    memberId: "member-before",
+    agents: [
+      {
+        localAgentId: "local-sender",
+        databasePath: join(root, "sender.sqlite"),
+        name: "Sender",
+        mode: "workspace",
+      },
+      {
+        localAgentId: "local-other",
+        databasePath: join(root, "other.sqlite"),
+        name: "Other",
+        mode: "workspace",
+      },
+    ],
+    bindings: [
+      { selection: 0, agentId: "hub-sender" },
+      { selection: 1, agentId: "hub-other" },
+    ],
+  };
+  const account = createLocalMachineEnrollmentAccount(path);
+  const links = createLocalMeshLinks({
+    credentialPath: path,
+    receive: () => Promise.resolve("refused"),
+  });
+  try {
+    if (change === "Agent mode added")
+      for (const agent of record.agents) delete agent.mode;
+    await account.update(authority, () => [record]);
+    const updated = structuredClone(record);
+    let final = false;
+    switch (change) {
+      case "Agent mode changed":
+      case "Agent mode added":
+        for (const agent of updated.agents) agent.mode = "read-only";
+        break;
+      case "member rebound":
+        updated.memberId = "member-after";
+        break;
+      case "Agent added":
+        updated.agents.push({
+          localAgentId: "local-added",
+          databasePath: join(root, "added.sqlite"),
+          name: "Added",
+          mode: "workspace",
+        });
+        updated.bindings.push({ selection: 2, agentId: "hub-added" });
+        break;
+      case "other Agent removed":
+        updated.agents = updated.agents.slice(0, 1);
+        updated.bindings = updated.bindings.slice(0, 1);
+        break;
+      case "binding selection reordered":
+        updated.agents.reverse();
+        updated.bindings = updated.bindings.map((binding) => ({
+          ...binding,
+          selection: 1 - binding.selection,
+        }));
+        break;
+      case "scope replaced":
+        updated.scopeId = "another-scope";
+        final = true;
+        break;
+      case "device replaced":
+        updated.deviceId = "another-device";
+        final = true;
+        break;
+      case "key replaced": {
+        const replacement = await crypto.subtle.generateKey("Ed25519", true, [
+          "sign",
+          "verify",
+        ]);
+        if (!("privateKey" in replacement))
+          throw new Error("Expected replacement keys");
+        updated.publicKey = encode(
+          await crypto.subtle.exportKey("raw", replacement.publicKey),
+        );
+        updated.privateKey = encode(
+          await crypto.subtle.exportKey("pkcs8", replacement.privateKey),
+        );
+        final = true;
+        break;
+      }
+      case "sender Hub binding replaced":
+        updated.bindings = [
+          { selection: 0, agentId: "hub-replacement" },
+          { selection: 1, agentId: "hub-other" },
+        ];
+        final = true;
+        break;
+      case "sender Local binding replaced":
+        updated.agents = updated.agents.map((agent) => ({
+          ...agent,
+          localAgentId: "replacement-" + agent.localAgentId,
+        }));
+        final = true;
+        break;
+      case "sender binding removed":
+        updated.bindings = updated.bindings.slice(1);
+        final = true;
+        break;
+      case "enrollment removed":
+        final = true;
+        break;
+    }
+    await account.update(authority, () =>
+      change === "enrollment removed" ? [] : [updated],
+    );
+    await assert.rejects(
+      links.deliver(
+        { ...record, authority },
+        {
+          key: "unchanged-letter",
+          kind: "agentMail",
+          address: { scopeId: record.scopeId, agentId: "hub-recipient" },
+          event: {
+            key: "unchanged-letter",
+            from: { kind: "agent", agentId: "hub-sender", sessionId: "main" },
+            to: {
+              kind: "agent",
+              agentId: "hub-recipient",
+              sessionId: "target",
+            },
+            replyTo: [],
+            content: "Synthetic answer",
+            createdAt: 1,
+          },
+        },
+        "hub-sender",
+      ),
+      (cause: unknown) =>
+        final
+          ? cause instanceof OperationRefused
+          : cause instanceof MachineLinkPostUnavailable &&
+            cause.reason === "closed",
+    );
+  } finally {
+    await links.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
