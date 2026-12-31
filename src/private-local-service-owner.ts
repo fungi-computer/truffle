@@ -1,5 +1,6 @@
 import { OperationRefused } from "@fungi.computer/mycelium";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { parseDelegationReceipt } from "@fungi.computer/session-wire";
 import type {
   Accepted,
@@ -1583,24 +1584,38 @@ export function createLocalServiceOwners(
             throw new Error("Mesh mail recipient is outside this Team");
           const { meta: stated, ...unsigned } = mail;
           const meta = nameLinkingMember(stated, remote.record.memberId);
-          const result = await mesh
-            .deliver(remote.record, {
-              key: mail.key,
-              kind: "agentMail",
-              address: {
-                scopeId: remote.record.scopeId,
-                agentId: mail.to.agentId,
+          // Fleet froze this letter before transport. Redial may take ten
+          // seconds; repeat that same key (including after a lost receipt),
+          // never invent a second letter or turn a short drop into a refusal.
+          const envelope = {
+            key: mail.key,
+            kind: "agentMail",
+            address: {
+              scopeId: remote.record.scopeId,
+              agentId: mail.to.agentId,
+            },
+            event: meta === undefined ? unsigned : { ...unsigned, meta },
+          };
+          const result = await Effect.runPromise(
+            Effect.retry(
+              Effect.tryPromise({
+                try: () => mesh.deliver(remote.record, envelope),
+                catch: (cause) => cause,
+              }),
+              {
+                schedule: Schedule.exponential("500 millis"),
+                times: 5,
+                while: (cause) => cause instanceof MachineLinkPostUnavailable,
               },
-              event: meta === undefined ? unsigned : { ...unsigned, meta },
-            })
-            .catch((cause: unknown) => {
-              throw cause instanceof MachineLinkPostUnavailable
-                ? new OperationRefused(
-                    "Your Team did not take this work: this computer is not connected, or that Agent is no longer linked. Check fungi link status, then send it again with the same requestId.",
-                    { cause },
-                  )
-                : cause;
-            });
+            ),
+          ).catch((cause: unknown) => {
+            throw cause instanceof MachineLinkPostUnavailable
+              ? new OperationRefused(
+                  "Could not confirm your Team received this work after reconnecting. Check fungi link status; if you send it again, use the same requestId so it cannot run twice.",
+                  { cause },
+                )
+              : cause;
+          });
           if (
             result === "accepted" ||
             result === "duplicate" ||

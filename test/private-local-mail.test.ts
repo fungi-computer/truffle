@@ -21,6 +21,7 @@ import {
 } from "../src/private-local-mail.js";
 import { createPrivateSqliteOwner } from "../src/private-sqlite-owner.js";
 import { createPrivateLocalDelegation } from "../src/private-local-delegation.js";
+import { MachineLinkPostUnavailable } from "@fungi.computer/seam/machine-link-protocol";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -438,7 +439,7 @@ it("reopens and forwards a staged acceptance notice from the durable local outbo
   }
 });
 
-it("reopens a persisted retry and delivers it to the addressed recipient once", async () => {
+it("reopens persisted retries and delivers once even when acceptance loses its acknowledgment", async () => {
   const root = await mkdtemp(join(tmpdir(), "fungi-local-mail-"));
   const childPath = join(root, "child.sqlite");
   const parentDatabase = new DatabaseSync(join(root, "parent.sqlite"));
@@ -447,6 +448,8 @@ it("reopens a persisted retry and delivers it to the addressed recipient once", 
   vi.spyOn(Date, "now").mockImplementation(() => now);
   let recipientAvailable = false;
   let parentCommandId: string | undefined;
+  const commandIds: string[] = [];
+  let loseAcknowledgment = true;
   let parentReconcile: (() => Promise<void>) | undefined;
   const runtime: RuntimeHost = {
     bind: ({ reconcile, reconcileHost }) => {
@@ -495,6 +498,11 @@ it("reopens a persisted retry and delivers it to the addressed recipient once", 
       if (!recipientAvailable) throw new Error("Parent is unavailable");
       const accepted = await parentHost.acceptMail(mail);
       parentCommandId = accepted.commandId;
+      commandIds.push(accepted.commandId);
+      if (loseAcknowledgment) {
+        loseAcknowledgment = false;
+        throw new MachineLinkPostUnavailable({ reason: "timed_out" });
+      }
       return accepted;
     },
     scheduleWake: (at: number) => {
@@ -552,8 +560,24 @@ it("reopens a persisted retry and delivers it to the addressed recipient once", 
     now = 2_100;
     recipientAvailable = true;
     await reopened.tick();
-    await reopened.tick();
+    expect(commandIds).toHaveLength(1);
+    const retry = await reopened.wakeState(now);
+    if (retry.nextWakeAt === null)
+      throw new Error("Lost acknowledgment needs a retry");
     reopenedDatabase.close();
+    // The sender also restarts after the recipient accepted: neither process
+    // memory nor a transport acknowledgment is the recipient's deduplication.
+    now = retry.nextWakeAt;
+    const afterLostAckDatabase = new DatabaseSync(childPath);
+    try {
+      const afterLostAck = await openMail(afterLostAckDatabase, options);
+      await afterLostAck.tick();
+      await afterLostAck.tick();
+      expect(commandIds).toHaveLength(2);
+      expect(new Set(commandIds).size).toBe(1);
+    } finally {
+      afterLostAckDatabase.close();
+    }
 
     const session = parentHost.agent.session(parent.sessionId);
     expect((await session.read()).messages).toEqual([]);

@@ -12,7 +12,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { MachineLinkPostUnavailable } from "@fungi.computer/seam/machine-link-protocol";
 import type {
   PostDeliveryResult,
   PostEnvelope,
@@ -397,7 +398,7 @@ async function linkedArea(
     authority: { kind: "oauth", origin: "https://hub.example" },
   };
   const sent: PostEnvelope[] = [];
-  let answer: PostDeliveryResult = "accepted";
+  let answer: PostDeliveryResult | Error = "accepted";
   let receive: Parameters<typeof createLocalMeshLinks>[0]["receive"] = () =>
     Promise.reject(new Error("The link was not made"));
   let opened: Parameters<OpenLocalServiceRuntime>[0] | undefined;
@@ -450,7 +451,9 @@ async function linkedArea(
         isCurrent: () => Promise.resolve(true),
         deliver: (_record, envelope) => {
           sent.push(envelope);
-          return Promise.resolve(answer);
+          return answer instanceof Error
+            ? Promise.reject(answer)
+            : Promise.resolve(answer);
         },
         close: () => Promise.resolve(),
         signedIn: () => Promise.resolve(),
@@ -477,7 +480,7 @@ async function linkedArea(
     },
     /** Who this Agent takes mail from under its Team identity. */
     admitted: () => opened?.meshAdmission?.("mine", "agent_mine"),
-    answerWith: (next: PostDeliveryResult) => {
+    answerWith: (next: PostDeliveryResult | Error) => {
       answer = next;
     },
     /** The host sends its list, as on every connect and before mail. */
@@ -499,6 +502,102 @@ async function linkedArea(
     },
   };
 }
+
+it("retries a short link drop with the frozen letter, not a new request identity", async () => {
+  const area = await linkedArea();
+  try {
+    await area.list([
+      { agentId: "agent_mine", name: "Mine" },
+      { agentId: "far", name: "Far" },
+    ]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    area.answerWith(new MachineLinkPostUnavailable({ reason: "closed" }));
+    const receipt = {
+      status: "accepted" as const,
+      sessionId: "far-session",
+      commandId: "one-command",
+    };
+    setTimeout(() => {
+      area.answerWith({ status: "accepted", receipt });
+    }, 10_000);
+    const from = {
+      kind: "agent",
+      agentId: "agent_mine",
+      sessionId: "main",
+    } as const;
+    const letter = {
+      key: "frozen-letter",
+      from,
+      to: { kind: "agent", agentId: "far", sessionId: "far-session" },
+      replyTo: [from],
+      content: "Work",
+      createdAt: 1,
+    } as const;
+    const result = area.routing().deliver(letter);
+    // Attach before advancing the clock, including on the deliberately red run.
+    const observed = result.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    await vi.advanceTimersByTimeAsync(15_500);
+    expect(await observed).toEqual({ value: receipt });
+    const sent = area.sent.filter(({ kind }) => kind === "agentMail");
+    expect(sent).toHaveLength(6);
+    for (const envelope of sent) expect(envelope).toEqual(sent[0]);
+  } finally {
+    vi.useRealTimers();
+    await area.close();
+  }
+});
+
+it.each([
+  [new MachineLinkPostUnavailable({ reason: "timed_out" }), 6],
+  [new Error("authority refused"), 1],
+] as const)(
+  "bounds retries for %s without claiming uncertain work was never taken",
+  async (failure, attempts) => {
+    const area = await linkedArea();
+    try {
+      await area.list([
+        { agentId: "agent_mine", name: "Mine" },
+        { agentId: "far", name: "Far" },
+      ]);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      area.answerWith(failure);
+      const from = {
+        kind: "agent",
+        agentId: "agent_mine",
+        sessionId: "main",
+      } as const;
+      const result = area.routing().deliver({
+        key: "uncertain-letter",
+        from,
+        to: { kind: "agent", agentId: "far", sessionId: "far-session" },
+        replyTo: [from],
+        content: "Work",
+        createdAt: 1,
+      });
+      const observed = result.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(area.sent.filter(({ kind }) => kind === "agentMail")).toHaveLength(
+        attempts,
+      );
+      const error = await observed;
+      if (failure instanceof MachineLinkPostUnavailable)
+        expect(error).toHaveProperty(
+          "message",
+          expect.stringContaining("Could not confirm"),
+        );
+      else expect(error).toBe(failure);
+    } finally {
+      vi.useRealTimers();
+      await area.close();
+    }
+  },
+);
 
 it("keeps a linked Agent's temporarily missing project store retryable", async () => {
   const area = await linkedArea(() =>

@@ -1,5 +1,27 @@
 # @fungi.computer/truffle
 
+## 0.34.1
+
+### Patch Changes
+
+- Changes since 0.34.0:
+
+  - fix(spore): retry short mail disconnects with the frozen letter
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.63.0
+  - @fungi.computer/cordyceps@0.6.0
+  - @fungi.computer/nacre@0.27.0
+  - @fungi.computer/shiitake-extensions@0.23.0
+  - @fungi.computer/knapsack@0.7.1
+  - @fungi.computer/session-wire@0.3.6
+  - @fungi.computer/shiitake@0.36.3
+  - @fungi.computer/graft@0.3.111
+  - @fungi.computer/zookeeper@0.2.31
+
 ## 0.34.0
 
 ### Minor Changes
