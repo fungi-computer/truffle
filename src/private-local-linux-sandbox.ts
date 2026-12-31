@@ -69,8 +69,18 @@ export function linuxSandboxCommand(
   // External Git metadata is never a writable grant. Missing paths do not
   // become host-side bwrap mountpoints.
   if (policy.mode === "workspace")
-    for (const path of protectedSandboxPaths(policy.readOnly))
+    for (const path of protectedSandboxPaths(policy.readOnly)) {
       if (existsSync(path)) args.push("--ro-bind", path, path);
+      // Reopen memory straight after its own .fungi, so any later protected
+      // path that covers it still wins. As a mountpoint it cannot be removed,
+      // renamed or swapped for a link, and no hard link crosses into it.
+      if (
+        path === join(root, ".fungi") &&
+        policy.memory !== undefined &&
+        existsSync(policy.memory)
+      )
+        args.push("--bind", policy.memory, policy.memory);
+    }
   const runtime = host.XDG_RUNTIME_DIR;
   if (runtime && isAbsolute(runtime) && existsSync(runtime))
     args.push("--tmpfs", realpathSync(runtime));

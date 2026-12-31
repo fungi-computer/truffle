@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmod,
   lstat,
@@ -45,6 +46,75 @@ import {
 } from "../src/private-invocation-files.js";
 
 const temporaryDirectories: string[] = [];
+
+describe("host no-follow note reads", () => {
+  const index = ".fungi/memory/MEMORY.md";
+  async function folder() {
+    const root = await temporaryDirectory("memory-read");
+    await mkdir(join(root, ".fungi", "memory"), { recursive: true });
+    await writeFile(join(root, "other.md"), "other note");
+    return root;
+  }
+  async function read(root: string) {
+    const port = await createPrivateInvocationFilesPort(root);
+    if (port.readUnlinked === undefined)
+      throw new Error("Missing no-follow read");
+    return await port.readUnlinked(
+      { path: index, offset: 0, limit: 4_096 },
+      invocation(),
+    );
+  }
+
+  it("reads a person's ordinary note even when Git ignores it", async () => {
+    const root = await folder();
+    await writeFile(join(root, ".fungi", ".gitignore"), "*\n");
+    await writeFile(join(root, index), "- note\n");
+    await expect(read(root)).resolves.toMatchObject({ content: "- note\n" });
+  });
+
+  it("leaves a missing index absent", async () => {
+    const root = await folder();
+    await expect(read(root)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(root, index))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it.each(["inside", "outside"])(
+    "refuses a linked index leading %s",
+    async (where) => {
+      const root = await folder();
+      const target =
+        where === "inside" ? root : await temporaryDirectory("outside-note");
+      await writeFile(join(target, "other.md"), "- not the index\n");
+      await symlink(join(target, "other.md"), join(root, index));
+      await expect(read(root)).rejects.toMatchObject({ code: "ELOOP" });
+    },
+  );
+
+  it.each([".fungi", ".fungi/memory"])(
+    "refuses an index behind linked %s",
+    async (linked) => {
+      const root = await temporaryDirectory("linked-note-folder");
+      const other = await temporaryDirectory("linked-note-target");
+      await mkdir(join(other, "memory"), { recursive: true });
+      await writeFile(join(other, "MEMORY.md"), "planted");
+      await writeFile(join(other, "memory", "MEMORY.md"), "planted");
+      if (linked !== ".fungi") await mkdir(join(root, ".fungi"));
+      await symlink(other, join(root, linked));
+      await expect(read(root)).rejects.toMatchObject({ code: "ELOOP" });
+    },
+  );
+
+  it("refuses a folder or pipe at the index without waiting for a writer", async () => {
+    const root = await folder();
+    await mkdir(join(root, index));
+    await expect(read(root)).rejects.toMatchObject({ code: "ELOOP" });
+    await rm(join(root, index), { recursive: true });
+    execFileSync("mkfifo", [join(root, index)]);
+    await expect(read(root)).rejects.toMatchObject({ code: "ELOOP" });
+  });
+});
 
 afterEach(async () => {
   await Promise.all(
@@ -343,38 +413,43 @@ describe("private invocation Files port", () => {
     ).rejects.toThrow("outside the invocation root");
   });
 
-  it("refuses a read whose checked path was swapped for a symlink before open", async () => {
-    const root = await temporaryDirectory("files-swap");
-    const outside = await temporaryDirectory("files-swap-outside");
-    const target = join(root, "note.txt");
-    await writeFile(target, "ordinary");
-    await writeFile(join(outside, "record"), "synthetic hidden record");
-    let swapped = false;
-    // The hidden-record query runs after the containment check and before
-    // open: the exact window a concurrent sandboxed child can use.
-    const port = await createPrivateInvocationFilesPort(
-      root,
-      undefined,
-      {
-        assertWrite: () => undefined,
-        launch: () => undefined,
-        hiddenRecords: () => {
-          if (!swapped) {
-            swapped = true;
-            rmSync(target);
-            symlinkSync(join(outside, "record"), target);
-          }
-          return [];
+  it.each(["read", "readUnlinked"] as const)(
+    "refuses %s when its checked path was swapped for a symlink before open",
+    async (operation) => {
+      const root = await temporaryDirectory("files-swap");
+      const outside = await temporaryDirectory("files-swap-outside");
+      const target = join(root, "note.txt");
+      await writeFile(target, "ordinary");
+      await writeFile(join(outside, "record"), "synthetic hidden record");
+      let swapped = false;
+      // The hidden-record query runs after the containment check and before
+      // open: the exact window a concurrent sandboxed child can use.
+      const port = await createPrivateInvocationFilesPort(
+        root,
+        undefined,
+        {
+          assertWrite: () => undefined,
+          launch: () => undefined,
+          hiddenRecords: () => {
+            if (!swapped) {
+              swapped = true;
+              rmSync(target);
+              symlinkSync(join(outside, "record"), target);
+            }
+            return [];
+          },
         },
-      },
-      () => "workspace",
-    );
+        () => "workspace",
+      );
 
-    await expect(
-      port.read({ path: "note.txt", offset: 0, limit: 64 }, invocation()),
-    ).rejects.toThrow("Files path changed during read: note.txt");
-    expect(swapped).toBe(true);
-  });
+      const read = port[operation];
+      if (read === undefined) throw new Error("Missing Local file reader");
+      await expect(
+        read({ path: "note.txt", offset: 0, limit: 64 }, invocation()),
+      ).rejects.toThrow("Files path changed during read: note.txt");
+      expect(swapped).toBe(true);
+    },
+  );
 
   it("keeps lines another program adds while an edit is being written", async () => {
     const root = await temporaryDirectory("files-append");

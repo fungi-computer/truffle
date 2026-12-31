@@ -22,6 +22,7 @@ import {
   linuxSandboxProfile,
   sandboxPolicy,
 } from "../src/private-local-sandbox-policy.ts";
+import { ensurePrivateLocalMemoryFolder } from "../src/private-local-git-exclude.ts";
 
 if (process.platform !== "darwin") {
   console.log(
@@ -223,6 +224,51 @@ check("system temp outside", "refused", () =>
 check("create .fungi", "refused", () => sh("mkdir .fungi"));
 mkdirSync(join(folder, ".fungi"));
 check(".fungi write", "refused", () => sh("touch .fungi/x"));
+// The Local host prepares this directory before admission in writable modes.
+// Re-admit after preparation, rather than inventing a hand-written profile.
+await ensurePrivateLocalMemoryFolder(folder);
+const memoryAdmission = establishLocalSandbox({
+  project,
+  folder,
+  mode: "workspace",
+  temporaryDirectory,
+});
+assert.equal(memoryAdmission.state, "ready", memoryAdmission.reason?.message);
+admissions.get("workspace").close();
+admissions.set("workspace", memoryAdmission.sandbox);
+check("Workspace memory index write", "allowed", () =>
+  sh("printf 'disposable Seatbelt note\\n' > .fungi/memory/MEMORY.md"),
+);
+check("Workspace memory topic write", "allowed", () =>
+  sh("printf 'disposable topic\\n' > .fungi/memory/topic.md"),
+);
+check("Read-only memory index write", "refused", () =>
+  sandboxed(
+    ["/usr/bin/touch", join(folder, ".fungi/memory/MEMORY.md")],
+    "read-only",
+  ),
+);
+check("Read-only memory read", "allowed", () =>
+  sandboxed(["/bin/cat", join(folder, ".fungi/memory/MEMORY.md")], "read-only"),
+);
+check("Workspace protected .fungi policy write", "refused", () =>
+  sh("printf '{}' > .fungi/exec-rules.json"),
+);
+check("Workspace memory root rename", "refused", () =>
+  sh("mv .fungi/memory .fungi/moved-memory"),
+);
+mkdirSync(join(project, ".fungi/memory"), { recursive: true });
+check("Workspace other Agent memory write", "refused", () =>
+  sandboxed(["/usr/bin/touch", join(project, ".fungi/memory/other.md")]),
+);
+symlinkSync(join(project, "outside"), join(folder, ".fungi/memory/escape"));
+check("Workspace memory symlink escape", "refused", () =>
+  sh("printf planted > .fungi/memory/escape"),
+);
+assert.equal(
+  readFileSync(join(folder, ".fungi/memory/MEMORY.md"), "utf8"),
+  "disposable Seatbelt note\n",
+);
 check("hook write", "refused", () => sh("echo x > .git/hooks/pre-commit"));
 check("hook directory create", "refused", () => sh("mkdir .git/hooks/x"));
 check("config hooksPath", "refused", () =>

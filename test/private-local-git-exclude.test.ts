@@ -1,11 +1,23 @@
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import { ensurePrivateLocalGitExclude } from "../src/private-local-git-exclude.js";
+import {
+  ensurePrivateLocalGitExclude,
+  ensurePrivateLocalMemoryFolder,
+} from "../src/private-local-git-exclude.js";
 
 const execFile = promisify(execFileCallback);
 
@@ -67,6 +79,48 @@ it("leaves an ignore file the person already wrote as it is", async () => {
     expect(await readFile(join(root, ".fungi", ".gitignore"), "utf8")).toBe(
       "agents/\n",
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("creates a subfolder Agent's memory folder, ignored by Git", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fungi-memory-ignore-"));
+  try {
+    await execFile("git", ["init", "-q", root]);
+    const folder = join(root, "packages", "api");
+    await mkdir(folder, { recursive: true });
+    await ensurePrivateLocalMemoryFolder(folder);
+    await ensurePrivateLocalMemoryFolder(folder);
+    await writeFile(join(folder, ".fungi", "memory", "MEMORY.md"), "note");
+    expect(
+      (await execFile("git", ["-C", root, "status", "--short", "-uall"]))
+        .stdout,
+    ).toBe("");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("never creates the memory folder through a link", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fungi-memory-link-"));
+  try {
+    const outside = join(root, "outside");
+    const linkedFungi = join(root, "linked-fungi");
+    const linkedMemory = join(root, "linked-memory");
+    for (const path of [outside, linkedFungi, join(linkedMemory, ".fungi")])
+      await mkdir(path, { recursive: true });
+    await symlink(outside, join(linkedFungi, ".fungi"));
+    await symlink(
+      join(outside, "absent"),
+      join(linkedMemory, ".fungi", "memory"),
+    );
+    await ensurePrivateLocalMemoryFolder(linkedFungi);
+    await ensurePrivateLocalMemoryFolder(linkedMemory);
+    expect(await readdir(outside)).toEqual([]);
+    expect(
+      (await lstat(join(linkedMemory, ".fungi", "memory"))).isSymbolicLink(),
+    ).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

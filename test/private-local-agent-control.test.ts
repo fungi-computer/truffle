@@ -1214,9 +1214,9 @@ it.runIf(process.platform === "linux")(
     const fixture = await sandboxProductionFixture();
     const host = await openProductionHost(fixture.options, fixture.models);
     try {
-      expect(() => {
-        host.setMode("workspace");
-      }).toThrow("Packaged fungi-apply-patch digest mismatch");
+      await expect(host.setMode("workspace")).rejects.toThrow(
+        "Packaged fungi-apply-patch digest mismatch",
+      );
       expect(host.sandboxStatus()).toMatchObject({
         mode: "full-access",
         available: false,

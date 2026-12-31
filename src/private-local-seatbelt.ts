@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
   protectedSandboxPaths,
   UnsafeSandboxFolder,
@@ -18,6 +18,7 @@ export type SeatbeltPolicy = Pick<
   | "writableRoot"
   | "readOnly"
   | "hidden"
+  | "memory"
   | "temporaryDirectory"
   | "fungiCache"
 >;
@@ -109,7 +110,22 @@ export function seatbeltCommand(
       .flatMap(({ rules }) => rules);
     return `(require-all (subpath ${value}) ${protectedRules.join(" ")})`;
   });
-  const anchors = [...new Set(roots.map((path) => realpathSync(path)))].map(
+  // Memory sits inside the protected .fungi, so it needs its own grant: every
+  // protected path except that .fungi still excludes it. It is anchored too,
+  // so it cannot be removed or renamed and replaced by a link.
+  const memory = policy.mode === "workspace" ? policy.memory : undefined;
+  if (memory !== undefined) {
+    const value = parameter("MEMORY", memory);
+    const own = new Set(
+      protectedSandboxPaths([join(policy.writableRoot, ".fungi")]),
+    );
+    const rules = carveouts
+      .filter(({ path }) => !own.has(path))
+      .flatMap((carveout) => carveout.rules);
+    grants.push(`(require-all (subpath ${value}) ${rules.join(" ")})`);
+  }
+  const anchored = memory === undefined ? roots : [...roots, memory];
+  const anchors = [...new Set(anchored.map((path) => realpathSync(path)))].map(
     (path, index) => {
       const value = parameter(`ANCHOR_${String(index)}`, path);
       return `(deny file-write-unlink (require-all (vnode-type DIRECTORY) (literal ${value})))`;

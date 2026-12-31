@@ -1,4 +1,10 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -220,6 +226,58 @@ describe("Seatbelt command policy", () => {
     expect(command.args[1]?.match(/\(allow file-write\*/gu)).toHaveLength(1);
     expect(command.args[1]).not.toMatch(/\(allow network/);
   });
+  it("Workspace reopens only the memory folder inside .fungi, never Read-only", () => {
+    const { projectRoot, writableRoot, temporaryDirectory } = fixture();
+    const memory = join(writableRoot, ".fungi", "memory");
+    mkdirSync(memory, { recursive: true });
+    const policy = {
+      ...sandboxPolicy(projectRoot, writableRoot),
+      temporaryDirectory,
+    };
+    const command = seatbeltCommand(seatbeltProfile(policy, "workspace"), [
+      "/usr/bin/true",
+    ]);
+    const profile = command.args[1] ?? "";
+    expect(command.args).toContain(`MEMORY=${memory}`);
+    // Its grant keeps every protected path except the Agent folder's .fungi.
+    const own = policy.readOnly.indexOf(join(writableRoot, ".fungi"));
+    const project = policy.readOnly.indexOf(join(projectRoot, ".fungi"));
+    const grant =
+      /\(require-all \(subpath \(param "MEMORY"\)\) [^\n]*?(?=\(require-all|\n)/u.exec(
+        profile,
+      )?.[0];
+    expect(grant).toContain(`(param "PROTECTED_${String(project)}")`);
+    expect(grant).not.toContain(`(param "PROTECTED_${String(own)}")`);
+    // The folder itself cannot be removed or renamed, so never replaced.
+    expect(command.args).toContain(`ANCHOR_2=${memory}`);
+
+    const readOnly = seatbeltCommand(seatbeltProfile(policy, "read-only"), [
+      "/usr/bin/true",
+    ]);
+    expect(readOnly.args.join(" ")).not.toContain(memory);
+  });
+
+  it.each([".fungi", join(".fungi", "memory")])(
+    "grants no memory folder when %s is a link",
+    (linked) => {
+      const { projectRoot, writableRoot, temporaryDirectory } = fixture();
+      const elsewhere = join(dirname(projectRoot), "elsewhere");
+      mkdirSync(join(elsewhere, "memory"), { recursive: true });
+      mkdirSync(dirname(join(writableRoot, linked)), { recursive: true });
+      symlinkSync(elsewhere, join(writableRoot, linked));
+      const policy = {
+        ...sandboxPolicy(projectRoot, writableRoot),
+        temporaryDirectory,
+      };
+      expect(policy.memory).toBeUndefined();
+      const command = seatbeltCommand(seatbeltProfile(policy, "workspace"), [
+        "/usr/bin/true",
+      ]);
+      expect(command.args.join(" ")).not.toContain("MEMORY");
+      expect(writableDefinitions(command.args)).toHaveLength(2);
+    },
+  );
+
   it("Workspace writes only the Agent folder and temp; Fungi records are hidden", () => {
     const policy = fixture();
     const home = join(dirname(policy.projectRoot), "home");

@@ -219,6 +219,53 @@ it("refuses Files writes into protected markers even before .git exists", () => 
   }
 });
 
+it("admits Files writes to the memory folder only in Workspace", () => {
+  const project = fixture();
+  const fungi = join(project, "agent", ".fungi");
+  const memory = join(fungi, "memory");
+  mkdirSync(memory, { recursive: true });
+  let mode: "workspace" | "read-only" = "workspace";
+  const controls = policyControls({
+    project,
+    folder: "agent",
+    mode: () => mode,
+  });
+  const writes = (path: string) => () => {
+    controls.assertWrite([path]);
+  };
+  try {
+    expect(writes(join(memory, "MEMORY.md"))).not.toThrow();
+    expect(writes(join(memory, "topics", "colour.md"))).not.toThrow();
+    for (const path of [
+      join(fungi, "exec-rules.json"),
+      join(fungi, "agents", "note.md"),
+      join(fungi, "team-mcp.json"),
+      join(fungi, "memory-other"),
+      `${memory}/../exec-rules.json`,
+      join(project, ".fungi", "memory", "MEMORY.md"),
+    ])
+      expect(writes(path), path).toThrow(ProtectedLocalFilesPath);
+    mode = "read-only";
+    expect(writes(join(memory, "MEMORY.md"))).toThrow(ProtectedLocalFilesPath);
+  } finally {
+    controls.close();
+  }
+});
+
+it("grants no memory, without failing, when .fungi cannot be searched", () => {
+  const project = fixture();
+  const fungi = join(project, "agent", ".fungi");
+  mkdirSync(join(fungi, "memory"), { recursive: true });
+  chmodSync(fungi, 0o600);
+  try {
+    expect(
+      sandboxPolicy(project, join(project, "agent")).memory,
+    ).toBeUndefined();
+  } finally {
+    chmodSync(fungi, 0o700);
+  }
+});
+
 it("hides Fungi records from Files in sandboxed modes and refuses writes into them", () => {
   const project = fixture();
   // The Agent folder is HOME here, so the hidden records lie inside it.

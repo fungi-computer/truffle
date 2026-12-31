@@ -560,6 +560,7 @@ describe("persistent Local service owners", () => {
         },
         setMode: (mode: string) => {
           modes.push(mode);
+          return Promise.resolve();
         },
         close: () => Promise.resolve(),
       }),

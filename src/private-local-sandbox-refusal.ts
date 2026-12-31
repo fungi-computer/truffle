@@ -33,7 +33,10 @@ export function sandboxWrites(
         ];
   return {
     folder: profile.writableRoot,
-    granted: roots,
+    granted:
+      workspace && profile.memory !== undefined
+        ? [...roots, profile.memory]
+        : roots,
     // These are already launch-policy facts. Do not canonicalize them again
     // for an optional hint; enforcement owns its logical/resolved protections.
     guarded: profile.readOnly,

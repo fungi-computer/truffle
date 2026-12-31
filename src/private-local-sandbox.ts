@@ -319,12 +319,18 @@ export function createLocalSandboxControls(
         join(policy.writableRoot, ".git"),
         ...hiddenRecords(),
       ]);
+      // Workspace's memory folder is excepted from its own .fungi only.
+      const memory = input.mode() === "workspace" ? policy.memory : undefined;
+      const ownFungi = join(policy.writableRoot, ".fungi");
       for (const path of paths) {
         const target = resolve(path);
+        const inMemory = memory !== undefined && contains(memory, target);
         if (
           !contains(policy.writableRoot, target) ||
-          protectedPaths.some((protectedPath) =>
-            contains(protectedPath, target),
+          protectedPaths.some(
+            (protectedPath) =>
+              !(inMemory && protectedPath === ownFungi) &&
+              contains(protectedPath, target),
           )
         )
           throw new ProtectedLocalFilesPath(target);

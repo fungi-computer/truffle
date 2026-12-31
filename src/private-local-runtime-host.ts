@@ -93,6 +93,10 @@ import {
   homeExtension,
   homeGrant,
 } from "@fungi.computer/shiitake-extensions/home/host";
+import {
+  memoryExtension,
+  memoryGrant,
+} from "@fungi.computer/shiitake-extensions/memory/host";
 import type { ExtensionRosterV0 } from "@fungi.computer/shiitake/extensions";
 import { Knapsack } from "@fungi.computer/knapsack";
 import {
@@ -170,7 +174,10 @@ import {
   capturePrivateLocalExecPath,
   parsePrivateLocalExecPath,
 } from "./private-local-exec-path.js";
-import { ensurePrivateLocalGitExclude } from "./private-local-git-exclude.js";
+import {
+  ensurePrivateLocalGitExclude,
+  ensurePrivateLocalMemoryFolder,
+} from "./private-local-git-exclude.js";
 import {
   createLocalSandboxControls,
   probeLocalSandbox,
@@ -396,7 +403,7 @@ export type PrivateLocalRuntimeHost = Readonly<{
    */
   setArchived: (archived: boolean) => void;
   /** Persist a person's mode before another affected launch is admitted. */
-  setMode: (mode: LocalPermissionMode) => void;
+  setMode: (mode: LocalPermissionMode) => Promise<void>;
   sandboxStatus: () => LocalSandboxStatus;
   /** Set the persistent Agent default, thinking level included, without changing Session overrides. */
   setModel: (model: ModelPreference, signal: AbortSignal) => Promise<void>;
@@ -1608,6 +1615,8 @@ export async function createPrivateLocalTools(
       subagents === undefined
         ? base
         : botanicalExtensionsWithSubagents(base, subagents.source);
+    // This local host serves no outside channels.
+    const memory = memoryExtension();
     const extensions: ExtensionRosterV0 = {
       roster: [
         ...composed.roster,
@@ -1623,8 +1632,10 @@ export async function createPrivateLocalTools(
                 port,
               },
             ],
+            chosen: memory.chosen,
           },
         }),
+        memory.extension,
         ...archive.roster,
         ...installed.roster,
       ],
@@ -1635,6 +1646,7 @@ export async function createPrivateLocalTools(
           capabilities: forms.extension.manifest.requests,
         },
         homeGrant,
+        memoryGrant,
         ...archive.grants,
         ...installed.grants,
       ],
@@ -1955,6 +1967,14 @@ export async function openPrivateLocalRuntimeHost(
       readMode() === "full-access" && input.mode === undefined
         ? probeLocalSandbox(root, selectedFolder.folder, input.native)
         : undefined;
+    // Memory is optional: a tree that refuses it still opens, without the
+    // grant. Read-only writes nothing, so it leaves the tree alone.
+    if (readMode() !== "read-only")
+      await ensurePrivateLocalMemoryFolder(selectedFolder.absolute).catch(
+        (cause: unknown) => {
+          logEvent("memory-folder.create", cause);
+        },
+      );
     const sandboxOwner = createLocalSandboxControls({
       project: root,
       folder: selectedFolder.folder,
@@ -2683,14 +2703,20 @@ export async function openPrivateLocalRuntimeHost(
       getSession,
       presentApproval: localTools.presentApproval,
       setModel: setAgentModel,
-      setMode: (mode) => {
+      setMode: async (mode) => {
         sandboxOwner.assertModeReady(mode);
+        // Persist before yielding so later choices cannot be overwritten by
+        // an earlier mode's asynchronous folder preparation.
         localFullAccessGrants(configRoot.home, root).record(agentId, mode);
         sandboxDatabase
           .prepare(
             "UPDATE private_local_identity SET mode = ? WHERE singleton = 1",
           )
           .run(mode);
+        if (mode !== "read-only")
+          await ensurePrivateLocalMemoryFolder(selectedFolder.absolute).catch(
+            (cause: unknown) => logEvent("memory-folder.create", cause),
+          );
       },
       assertModeReady: (mode) => {
         sandboxOwner.assertModeReady(mode);

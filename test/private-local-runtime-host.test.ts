@@ -2,10 +2,13 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import type { SimpleStreamOptions } from "@fungi.computer/mule/effect";
 import { fauxModel } from "@fungi.computer/mule/testing";
+import { capturePrivateLocalConfigRoot } from "../src/private-local-config-root.js";
 import {
   access,
+  chmod,
   mkdir,
   mkdtemp,
+  readFile,
   rename,
   rm,
   stat,
@@ -59,6 +62,7 @@ import {
 import { almanacContract } from "@fungi.computer/shiitake-extensions/almanac";
 import { goalContract } from "@fungi.computer/shiitake-extensions/goal";
 import { loopContract } from "@fungi.computer/shiitake-extensions/loop";
+import { memoryContract } from "@fungi.computer/shiitake-extensions/memory";
 import { openPrivateModels } from "../src/local-models.js";
 import { openAIAccessToken } from "./openai-fixtures.js";
 import { createPrivateCredentialStore } from "../src/private-file-credential-store.js";
@@ -547,6 +551,166 @@ describe("private local RuntimeHost", () => {
     await expect(access(join(root, ".gitignore"))).rejects.toMatchObject({
       code: "ENOENT",
     });
+  });
+
+  it("gives a subfolder Agent a memory folder that Git ignores", async () => {
+    const root = await temporaryDirectory("git-memory-folder");
+    await execFile("git", ["init", "-q", root]);
+    await mkdir(join(root, "agent"));
+    const host = await openPrivateLocalRuntimeHost({
+      invocationRoot: root,
+      folder: "agent",
+    });
+    await host.close();
+    const memory = join(root, "agent", ".fungi", "memory");
+    await writeFile(join(memory, "MEMORY.md"), "note");
+    expect(
+      (await execFile("git", ["-C", root, "status", "--short", "-uall"]))
+        .stdout,
+    ).toBe("");
+  });
+
+  it.each([
+    ["full-access", "an unwritable folder", "agent"],
+    ["full-access", "an unwritable .fungi", "agent/.fungi"],
+    ["workspace", "an unwritable .fungi", "agent/.fungi"],
+  ] as const)(
+    "opens in %s with %s and logs that memory could not be made",
+    async (mode, _case, locked) => {
+      const root = await temporaryDirectory("memory-unwritable");
+      const configRoot = capturePrivateLocalConfigRoot(
+        await temporaryDirectory("memory-unwritable-home"),
+      );
+      await mkdir(join(root, locked), { recursive: true });
+      await chmod(join(root, locked), 0o500);
+      try {
+        const host = await openPrivateLocalRuntimeHost({
+          invocationRoot: root,
+          folder: "agent",
+          mode,
+          configRoot,
+        });
+        await host.close();
+        await expect(
+          access(join(root, "agent", ".fungi", "memory")),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+        const log = await readFile(
+          join(configRoot.logDirectory, "local.jsonl"),
+          "utf8",
+        );
+        expect(log.match(/memory-folder\.create/gu)).toHaveLength(1);
+        expect(log).toContain('"failureTag":"EACCES"');
+        expect(log).not.toContain(root);
+      } finally {
+        await chmod(join(root, locked), 0o700);
+      }
+    },
+  );
+
+  it("leaves the Agent folder untouched when it opens in Read-only", async () => {
+    const root = await temporaryDirectory("memory-read-only");
+    await mkdir(join(root, "agent"));
+    const host = await openPrivateLocalRuntimeHost({
+      invocationRoot: root,
+      folder: "agent",
+      mode: "read-only",
+    });
+    await host.close();
+    await expect(
+      access(join(root, "agent", ".fungi", "memory")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(
+      access(join(root, "agent", ".fungi", ".gitignore")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("accepts memory switches only through the real Local person ingress", async () => {
+    const root = await temporaryDirectory("memory-person-control");
+    const host = await openPrivateLocalRuntimeHost({
+      invocationRoot: root,
+      configRoot: capturePrivateLocalConfigRoot(
+        await temporaryDirectory("memory-person-home"),
+      ),
+    });
+    try {
+      const person = host
+        .getSession("main", undefined, "person")
+        .extension(memoryContract.id);
+      const untrusted = host.getSession("main").extension(memoryContract.id);
+      await expect(
+        untrusted.call("memory", { setting: "off" }),
+      ).rejects.toThrow("Only a person");
+      await expect(person.call("memory", { setting: "off" })).resolves.toEqual({
+        type: "done",
+        notice: {
+          type: "success",
+          message:
+            "Memory is off from the next message. The note files are unchanged.",
+        },
+      });
+      await expect(person.call("memory", {})).resolves.toEqual({
+        type: "done",
+        notice: {
+          type: "info",
+          message:
+            "Memory is off. Notes are in .fungi/memory/MEMORY.md on Home. /memory on turns it on.",
+        },
+      });
+      await expect(person.call("memory", { setting: "on" })).resolves.toEqual({
+        type: "done",
+        notice: {
+          type: "success",
+          message:
+            "Memory is on from the next message. The note files are unchanged.",
+        },
+      });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it("prepares memory when a live Read-only Agent switches to Workspace", async () => {
+    const root = await temporaryDirectory("memory-live-workspace");
+    const configRoot = capturePrivateLocalConfigRoot(
+      await temporaryDirectory("memory-live-workspace-home"),
+    );
+    await mkdir(join(root, "agent"));
+    const host = await openPrivateLocalRuntimeHost({
+      invocationRoot: root,
+      folder: "agent",
+      mode: "read-only",
+      configRoot,
+    });
+    try {
+      const memory = join(root, "agent", ".fungi", "memory");
+      await expect(access(memory)).rejects.toMatchObject({ code: "ENOENT" });
+      await host.setMode("workspace");
+      await writeFile(join(memory, "MEMORY.md"), "note");
+      expect(await readFile(join(memory, "MEMORY.md"), "utf8")).toBe("note");
+      expect(host.sandboxStatus().mode).toBe("workspace");
+    } finally {
+      await host.close();
+    }
+  });
+
+  it("keeps a later Read-only choice while an earlier Workspace preparation finishes", async () => {
+    const root = await temporaryDirectory("memory-mode-order");
+    const host = await openPrivateLocalRuntimeHost({
+      invocationRoot: root,
+      configRoot: capturePrivateLocalConfigRoot(
+        await temporaryDirectory("memory-mode-order-home"),
+      ),
+      mode: "read-only",
+    });
+    try {
+      const preparing = host.setMode("workspace");
+      await host.setMode("read-only");
+      expect(host.sandboxStatus().mode).toBe("read-only");
+      await preparing;
+      expect(host.sandboxStatus().mode).toBe("read-only");
+    } finally {
+      await host.close();
+    }
   });
 
   it("scopes provider resources to the canonical saved Agent across reopen", async () => {
@@ -1791,6 +1955,7 @@ describe("private local RuntimeHost", () => {
         ["botanical-almanac", "running"],
         ["botanical-home", "running"],
         ["botanical-local-mcp-form", "running"],
+        ["botanical-memory", "running"],
         ["botanical-session-goal", "running"],
         ["botanical-session-loop", "running"],
         ["botanical-session-plan", "running"],
@@ -2006,6 +2171,86 @@ describe("private local instructions and model selection", () => {
     expect(after.text).not.toContain("project instructions");
   });
 
+  it.each<
+    readonly [string, string, (root: string, memory: string) => Promise<void>]
+  >([
+    [
+      "an index that is not text",
+      "it is not UTF-8 text",
+      async (_root, memory) => {
+        await mkdir(memory, { recursive: true });
+        await writeFile(
+          join(memory, "MEMORY.md"),
+          new Uint8Array([0x2d, 0x20, 0xff, 0xfe]),
+        );
+      },
+    ],
+    [
+      "a link out of the folder",
+      "is a link, is behind one, or is not a file",
+      async (_root, memory) => {
+        const outside = await temporaryDirectory("memory-outside");
+        await writeFile(join(outside, "note"), "- planted\n");
+        await mkdir(memory, { recursive: true });
+        await symlink(join(outside, "note"), join(memory, "MEMORY.md"));
+      },
+    ],
+    [
+      "a file where the folder belongs",
+      "part of its path is a file, not a folder",
+      async (root, memory) => {
+        await mkdir(join(root, ".fungi"));
+        await writeFile(memory, "not a folder");
+      },
+    ],
+  ])("says plainly why it did not load %s", async (_name, why, prepare) => {
+    const root = await temporaryDirectory("memory-cause");
+    await prepare(root, join(root, ".fungi", "memory"));
+    const faux = fauxModel([], { tokenSize: { min: 1, max: 1 } });
+    const asked = Promise.withResolvers<string>();
+    faux.setResponses([
+      (context) => {
+        const system = context.messages.find(
+          (message) => message.role === "system",
+        );
+        asked.resolve(
+          system?.role === "system" ? getSystemMessageText(system) : "",
+        );
+        return fauxAssistantMessage("done");
+      },
+    ]);
+    const database = new DatabaseSync(join(root, "session.sqlite"));
+    const localTools = await createBuiltPrivateLocalTools(root);
+    const agent = await Shiitake.make({
+      store: createPrivateSqliteOwner(database),
+      extensions: localTools.extensions,
+      runtime: createPrivateLocalRuntimeHost(),
+      instructions: createPrivateLocalInstructionSource(),
+      model: {
+        acquire: () =>
+          Promise.resolve({
+            model: faux.model,
+            retryable: () => false,
+            stream: faux.stream,
+            release: () => Promise.resolve(),
+          }),
+      },
+      tools: localTools.tools,
+    });
+    try {
+      await agent.session("main").command({
+        requestId: "memory-cause",
+        type: "prompt",
+        text: "Hello.",
+        delivery: "followUp",
+      });
+      await expect(asked.promise).resolves.toContain(why);
+    } finally {
+      await agent.close();
+      database.close();
+    }
+  });
+
   it("puts extension skills in a real local Session and loads through its run door", async () => {
     const root = await temporaryDirectory("session-skills");
     const skillRoot = join(root, ".agents", "skills", "session-proof");
@@ -2019,6 +2264,11 @@ describe("private local instructions and model selection", () => {
       "session reference body\n",
     );
     await writeFile(join(root, "AGENTS.md"), "\uFEFFproject guidance\r\n");
+    await mkdir(join(root, ".fungi", "memory"), { recursive: true });
+    await writeFile(
+      join(root, ".fungi", "memory", "MEMORY.md"),
+      "- saved local note\n",
+    );
 
     const faux = fauxModel([], { tokenSize: { min: 1, max: 1 } });
     const requests: Context[] = [];
@@ -2078,6 +2328,7 @@ describe("private local instructions and model selection", () => {
       for (const section of [
         "[extension:botanical-home.home]",
         "[extension:botanical-home.instructions]",
+        "[extension:botanical-memory.memory]",
         "[extension:botanical-session-goal.goal]",
         "[extension:botanical-session-loop.loop]",
         "[extension:botanical-session-plan.plan]",
@@ -2093,6 +2344,7 @@ describe("private local instructions and model selection", () => {
       );
       expect(systemPrompt).not.toContain("<location>");
       expect(systemPrompt).not.toContain("secret session skill body");
+      expect(systemPrompt).toContain("- saved local note");
       // AGENTS.md arrives through Home, after the fixed host text, not in the system tier.
       expect(
         systemPrompt.indexOf("You are the local coding agent."),

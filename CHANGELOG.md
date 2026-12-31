@@ -1,5 +1,22 @@
 # @fungi.computer/truffle
 
+## 0.34.0
+
+### Minor Changes
+
+- Changes since 0.33.2:
+
+  - feat(spore): load ordinary Agent notes from local Home
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/knapsack@0.7.0
+  - @fungi.computer/shiitake-extensions@0.22.0
+  - @fungi.computer/shiitake@0.36.2
+  - @fungi.computer/zookeeper@0.2.30
+
 ## 0.33.2
 
 ### Patch Changes

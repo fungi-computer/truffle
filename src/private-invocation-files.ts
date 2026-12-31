@@ -223,7 +223,19 @@ function checkCancellation(context: InvocationContext): void {
 }
 
 // Grep skips unsupported text; filesystem failures are reported separately.
-class FilesTextError extends Error {}
+class FilesTextError extends Error {
+  override readonly name = "FilesTextError";
+}
+
+/** Notes only load ordinary files, never a link or a special file. */
+class FilesLinkedError extends Error {
+  readonly code = "ELOOP";
+
+  constructor(path: string) {
+    super(`Files path is not an ordinary file: ${path}`);
+    this.name = "FilesLinkedError";
+  }
+}
 
 function decodeUtf8(data: Uint8Array, path: string, moreBytesRemain = false) {
   try {
@@ -351,7 +363,12 @@ async function openChecked(
   checkCancellation(context);
   let handle: FileHandle;
   try {
-    handle = await open(path.resolved, "r");
+    // O_NONBLOCK prevents a swapped-in pipe waiting forever for a writer.
+    // The descriptor type and checked pathname are still verified below.
+    handle = await open(
+      path.resolved,
+      constants.O_RDONLY | constants.O_NONBLOCK,
+    );
   } catch (cause) {
     if (missingPath(cause))
       throw new FilesPathError("not-found", path.requested);
@@ -1258,6 +1275,22 @@ export async function createPrivateInvocationFilesPort(
         input.limit,
         context,
       );
+    },
+
+    async readUnlinked(input, context) {
+      try {
+        const path = await root.existing(input.path, context);
+        if (path.resolved !== resolve(root.canonicalPath, input.path))
+          throw new FilesLinkedError(input.path);
+        return await readPage(path, input.offset, input.limit, context);
+      } catch (cause) {
+        if (
+          cause instanceof FilesPathError &&
+          (cause.reason === "outside-root" || cause.reason === "not-file")
+        )
+          throw new FilesLinkedError(input.path);
+        throw cause;
+      }
     },
 
     async list(input, context) {

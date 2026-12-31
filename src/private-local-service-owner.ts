@@ -1502,7 +1502,7 @@ export function createLocalServiceOwners(
         createRequestId,
       );
       // Only a request that got its Session may change the Agent's mode.
-      if (mode !== undefined) owner.setMode(mode);
+      if (mode !== undefined) await owner.setMode(mode);
       if (selection.mode !== undefined)
         for (const { record } of meshDirectories.values())
           if (

@@ -423,6 +423,7 @@ async function linkedArea(
           const store = new DatabaseSync(databasePath);
           store.prepare("UPDATE private_local_identity SET mode = ?").run(mode);
           store.close();
+          return Promise.resolve();
         },
         getSession: (sessionId: string) =>
           // SAFETY: The fixture observes only the Session address.

@@ -57,7 +57,34 @@ export type LocalSandboxPolicy = Readonly<{
   writableRoot: string;
   /** Whole Git administration and Agent state, read-only in Workspace. */
   readOnly: readonly string[];
+  /**
+   * The one folder inside the Agent folder's `.fungi` that Workspace writes.
+   * Every other `readOnly` entry still wins over it.
+   */
+  memory?: string;
 }>;
+
+type MemoryGrant = Pick<LocalSandboxPolicy, "memory">;
+
+/**
+ * `<Agent folder>/.fungi/memory`, only when both levels are real folders: a
+ * link at either one would move the grant. `writableRoot` is already resolved.
+ */
+function memoryGrant(writableRoot: string): MemoryGrant {
+  const fungi = join(writableRoot, ".fungi");
+  const memory = join(fungi, "memory");
+  try {
+    return [fungi, memory].every((path) =>
+      lstatSync(path, { throwIfNoEntry: false })?.isDirectory(),
+    )
+      ? { memory }
+      : {};
+  } catch (cause) {
+    // A .fungi that cannot be searched grants nothing and stops nothing.
+    if (unreadableEntry(cause)) return {};
+    throw cause;
+  }
+}
 
 /** The host, never project configuration, chooses every writable cache grant. */
 export type LinuxSandboxProfile = LocalSandboxPolicy &
@@ -577,9 +604,13 @@ export function sandboxPolicy(
   const readOnly = [
     ...new Set([join(root, ".fungi"), join(writableRoot, ".fungi")]),
   ];
+  const granted = {
+    projectRoot: root,
+    writableRoot,
+    ...memoryGrant(writableRoot),
+  };
   const markerEntry = lstatSync(marker, { throwIfNoEntry: false });
-  if (markerEntry === undefined)
-    return { projectRoot: root, writableRoot, readOnly };
+  if (markerEntry === undefined) return { ...granted, readOnly };
   if (markerEntry.isSymbolicLink())
     throw new UnsafeGitMarker(
       `Agent folder ${marker} is a symlink. Remove the .git symlink or select a different Agent folder before running sandboxed commands.`,
@@ -587,5 +618,5 @@ export function sandboxPolicy(
   readOnly.push(marker);
   const git = gitDirectories(root, writableRoot);
   if (git !== undefined) readOnly.push(git.worktree, git.common);
-  return { projectRoot: root, writableRoot, readOnly: [...new Set(readOnly)] };
+  return { ...granted, readOnly: [...new Set(readOnly)] };
 }

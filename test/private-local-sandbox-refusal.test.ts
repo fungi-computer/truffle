@@ -61,6 +61,7 @@ function worktree(
   git(main, "commit", "--allow-empty", "-m", "first");
   git(main, "worktree", "add", "-q", linked);
   mkdirSync(join(linked, ".fungi"));
+  mkdirSync(join(linked, ".fungi", "memory"));
   const writes = sandboxWrites(
     linuxSandboxProfile(
       sandboxPolicy(linked, linked),
@@ -98,6 +99,15 @@ describe.each([
   { platform: "linux", reason: "Read-only file system" },
   { platform: "darwin", reason: "Operation not permitted" },
 ] as const)("sandbox refusal on $platform", ({ platform, reason }) => {
+  it("does not suggest an escape for a failure inside writable memory", async () => {
+    const { find, linked } = worktree(platform);
+    expect(
+      await find(
+        `touch: cannot touch '${join(linked, ".fungi", "memory", "MEMORY.md")}': ${reason}`,
+      ),
+    ).toBeUndefined();
+  });
+
   it("recognises Git's refusal in a linked worktree, also when a later command succeeded", async () => {
     const { find, lock } = worktree(platform);
     const line = `fatal: Unable to create '${lock}': ${reason}`;
