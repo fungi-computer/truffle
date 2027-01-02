@@ -1,5 +1,12 @@
 # @fungi.computer/truffle
 
+## 0.35.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/cordyceps@0.6.15
+
 ## 0.35.0
 
 ### Minor Changes
