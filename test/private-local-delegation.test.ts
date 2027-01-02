@@ -285,3 +285,188 @@ it.each(["old", "member", "outside", "unknown"] as const)(
     }
   },
 );
+
+it("takes a member’s own channel letter as work they wrote themselves", async () => {
+  const fixture = createNativeSqliteOwnerFixture();
+  const authored: unknown[] = [];
+  const delegation = createPrivateLocalDelegation({
+    agentId: "parent",
+    storage: fixture.owner,
+    directory: {
+      list: () =>
+        Promise.resolve([
+          { agentId: "parent", name: "Parent" },
+          { agentId: "child", name: "Child" },
+        ]),
+      open: () => Promise.reject(new Error("Must not open")),
+    },
+    routing: {
+      deliver: () => Promise.reject(new Error("Must not deliver")),
+      readSettlement: () => Promise.resolve(undefined),
+    },
+    accept: (mail, meta) => {
+      authored.push(meta);
+      void mail;
+      return Promise.resolve({
+        status: "accepted" as const,
+        commandId: "c1",
+        sessionId: "main",
+      });
+    },
+  });
+  try {
+    // Exactly the mail a Hub channel writes: the member’s own work, with no
+    // Agent standing in as its sender.
+    const receipt = await delegation.receive({
+      key: "hub-channel:work:0",
+      from: {
+        kind: "channel-member" as const,
+        teamId: "team",
+        bindingId: "binding",
+        memberId: "levi",
+        memberName: "Levi",
+      },
+      to: { kind: "agent", agentId: "parent", sessionId: "main" },
+      replyTo: [],
+      content: "Levi from Discord",
+      createdAt: 1,
+      meta: { workOrigin: null, workMembers: ["levi"] },
+    });
+    expect(receipt).toMatchObject({ sessionId: "main" });
+    // The author is the person, never an Agent standing in for them.
+    expect(authored.at(0)).toMatchObject({
+      author: { kind: "member", id: "levi" },
+    });
+  } finally {
+    await delegation.close();
+    fixture.close();
+  }
+});
+
+/** One receiver over its own store. */
+function channelReceiver(
+  store: ReturnType<typeof createNativeSqliteOwnerFixture>,
+  accept: (
+    mail: BirdDogMail,
+    meta: Json | undefined,
+  ) => Promise<Readonly<{ status: "accepted"; commandId: string }>>,
+) {
+  return createPrivateLocalDelegation({
+    agentId: "recipient",
+    storage: store.owner,
+    directory: {
+      list: () =>
+        Promise.resolve([{ agentId: "recipient", name: "Fixture recipient" }]),
+      open: () => Promise.reject(new Error("No borrow expected")),
+    },
+    routing: {
+      deliver: () => Promise.reject(new Error("No outgoing mail expected")),
+      readSettlement: () => Promise.resolve(undefined),
+    },
+    accept,
+  });
+}
+
+/** One member own letter from their own channel, as the Hub states it. */
+function channelLetter(
+  key: string,
+  content: string,
+  sessionId?: string,
+): BirdDogMail {
+  return {
+    key,
+    from: {
+      kind: "channel-member",
+      teamId: "team",
+      bindingId: "binding",
+      memberId: "levi",
+      memberName: "Levi",
+    },
+    to: {
+      kind: "agent",
+      agentId: "recipient",
+      ...(sessionId && { sessionId }),
+    },
+    replyTo: [],
+    content,
+    createdAt: 1,
+    meta: { workOrigin: null, workMembers: ["levi"] },
+  };
+}
+
+it("steers a member next letter into the writing turn their own letter opened", async () => {
+  const store = createNativeSqliteOwnerFixture();
+  const taken: (string | undefined)[] = [];
+  const receiver = channelReceiver(store, (mail) => {
+    taken.push(mail.to.sessionId);
+    return Promise.resolve({ status: "accepted", commandId: mail.key });
+  });
+  try {
+    await receiver.receive(channelLetter("channel:work:1", "First"));
+    await receiver.receive(channelLetter("channel:work:2", "Second", "main"));
+    // The second goes into the Session it names, not into a second turn.
+    expect(taken).toEqual([undefined, "main"]);
+  } finally {
+    await receiver.close();
+    store.close();
+  }
+});
+
+it("answers a member letter once when the channel reconnects and sends it again", async () => {
+  const store = createNativeSqliteOwnerFixture();
+  let turns = 0;
+  const receiver = channelReceiver(store, () => {
+    turns += 1;
+    return Promise.resolve({ status: "accepted", commandId: "work" });
+  });
+  try {
+    const letter = channelLetter("channel:work:1", "Only once");
+    const first = await receiver.receive(letter);
+    const second = await receiver.receive(letter);
+    expect(second).toEqual(first);
+    expect(turns).toBe(1);
+  } finally {
+    await receiver.close();
+    store.close();
+  }
+});
+
+it("keeps a member receipt over a restart between taking the letter and answering", async () => {
+  const store = createNativeSqliteOwnerFixture();
+  const accept = () =>
+    Promise.resolve({ status: "accepted" as const, commandId: "work" });
+  const before = channelReceiver(store, accept);
+  const first = await before.receive(
+    channelLetter("channel:work:1", "Survive"),
+  );
+  await before.close();
+  // The machine stopped here; the same store comes back with the same answer.
+  const after = channelReceiver(store, () => {
+    throw new Error("Must not start a second turn after a restart");
+  });
+  try {
+    const again = await after.receive(
+      channelLetter("channel:work:1", "Survive"),
+    );
+    expect(again).toEqual(first);
+  } finally {
+    await after.close();
+    store.close();
+  }
+});
+
+it("refuses a channel letter that repeats a key with other words", async () => {
+  const store = createNativeSqliteOwnerFixture();
+  const receiver = channelReceiver(store, () =>
+    Promise.resolve({ status: "accepted", commandId: "work" }),
+  );
+  try {
+    await receiver.receive(channelLetter("channel:work:1", "The true words"));
+    await expect(
+      receiver.receive(channelLetter("channel:work:1", "Other words")),
+    ).rejects.toBeInstanceOf(OperationRefused);
+  } finally {
+    await receiver.close();
+    store.close();
+  }
+});

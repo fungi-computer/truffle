@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
 import { OperationRefused } from "@fungi.computer/mycelium";
 import {
   capturePrivateLocalConfigRoot,
@@ -30,6 +32,7 @@ import {
   createWorkMembers,
   delegationWorkMembers,
   receivedReplyContent,
+  receivedMemberWorkMeta,
   receivedWorkMeta,
   delegationProvenance,
   delegationReplyMeta,
@@ -61,6 +64,77 @@ export type PrivateLocalMailRouting = Readonly<{
  * arriving reply is admitted only after `fleet.authenticateReply` checks it
  * against that frozen mail. The replying child authors the reply line.
  */
+/** One row of this machine's own answers, as it wrote them. */
+const keptReceipt = z.object({
+  session_id: z.string().nullable(),
+  command_id: z.string(),
+  digest: z.string(),
+});
+
+/**
+ * How long this machine keeps the answer it gave one channel letter: the
+ * carrier's own custody window of one hour, and a day over it, so a long
+ * outage still gets the first answer and nothing grows for ever.
+ */
+const channelReceiptLifetimeMs = 25 * 60 * 60_000;
+
+/** One letter's own words, so the same key cannot arrive carrying others. */
+function letterDigest(mail: BirdDogMail): string {
+  return createHash("sha256")
+    .update(JSON.stringify([mail.content, mail.to.sessionId ?? null]))
+    .digest("hex");
+}
+
+/**
+ * The answer already given for one channel letter. A channel that reconnects
+ * sends its letter again; the member gets the first answer back, never a
+ * second turn, and a restart does not change that.
+ */
+function channelReceipts(
+  storage: Parameters<typeof createFleetDelegation>[0]["storage"],
+) {
+  storage.sql.exec(
+    "CREATE TABLE IF NOT EXISTS channel_mail_receipts (key TEXT PRIMARY KEY, session_id TEXT, command_id TEXT NOT NULL, digest TEXT NOT NULL, kept_at INTEGER NOT NULL)",
+  );
+  // Answers outlive the carrier's longest retry and no longer: past that
+  // nothing can arrive again, so the row is only weight.
+  storage.sql.exec(
+    "DELETE FROM channel_mail_receipts WHERE kept_at <= ?",
+    Date.now() - channelReceiptLifetimeMs,
+  );
+  return {
+    find(key: string, digest: string): Accepted | undefined {
+      const [row] = storage.sql
+        .exec(
+          "SELECT session_id, command_id, digest FROM channel_mail_receipts WHERE key = ?",
+          key,
+        )
+        .toArray();
+      if (row === undefined) return undefined;
+      const kept = keptReceipt.parse(row);
+      if (kept.digest !== digest)
+        throw new OperationRefused(
+          "Local channel letter repeats a key with other words",
+        );
+      return {
+        status: "accepted",
+        commandId: kept.command_id,
+        ...(kept.session_id !== null && { sessionId: kept.session_id }),
+      };
+    },
+    keep(key: string, digest: string, accepted: Accepted) {
+      storage.sql.exec(
+        "INSERT OR IGNORE INTO channel_mail_receipts (key, session_id, command_id, digest, kept_at) VALUES (?, ?, ?, ?, ?)",
+        key,
+        accepted.sessionId ?? null,
+        accepted.commandId,
+        digest,
+        Date.now(),
+      );
+    },
+  };
+}
+
 export function createPrivateLocalDelegation(
   input: Readonly<{
     agentId: string;
@@ -357,12 +431,21 @@ export function createPrivateLocalDelegation(
   /** Admit new work, and keep who asked for it before a turn can pass it on. */
   async function acceptWork(
     mail: BirdDogMail,
-    sender: Readonly<{ agentId: string; name: string }>,
+    sender:
+      | Readonly<{ agentId: string; name: string }>
+      | Readonly<{ kind: "member"; memberId: string; memberName: string }>,
   ): Promise<Accepted> {
-    const meta = receivedWorkMeta(mail.meta, {
-      id: sender.agentId,
-      name: sender.name,
-    });
+    // A person who wrote through their own channel is the author themselves.
+    const meta =
+      "kind" in sender
+        ? receivedMemberWorkMeta(mail.meta, {
+            id: sender.memberId,
+            name: sender.memberName,
+          })
+        : receivedWorkMeta(mail.meta, {
+            id: sender.agentId,
+            name: sender.name,
+          });
     const record = (sessionId: string | undefined, firstAdmission = false) => {
       if (sessionId !== undefined && mail.from.kind === "agent")
         createWorkMembers(input.storage).recordMail(
@@ -394,6 +477,23 @@ export function createPrivateLocalDelegation(
       mail.replyTo.length === 0 ? fleet.authenticateReply(mail) : undefined;
     const authenticatedUndeliverable =
       delegation?.reply.outcome === "undeliverable";
+    // One member's own new work, written in their own channel: it answers
+    // nothing, settles nothing, and carries nobody else with it.
+    if (mail.from.kind === "channel-member") {
+      if (mail.replyTo.length > 0 || mail.reply !== undefined)
+        throw new OperationRefused("Local channel work answers nothing");
+      const receipts = channelReceipts(input.storage);
+      const digest = letterDigest(mail);
+      const given = receipts.find(mail.key, digest);
+      if (given !== undefined) return given;
+      const accepted = await acceptWork(mail, {
+        kind: "member",
+        memberId: mail.from.memberId,
+        memberName: mail.from.memberName,
+      });
+      receipts.keep(mail.key, digest, accepted);
+      return accepted;
+    }
     const member =
       sender.kind === "agent"
         ? agents.find(({ agentId }) => agentId === sender.agentId)

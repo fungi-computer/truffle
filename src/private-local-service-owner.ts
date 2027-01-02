@@ -645,6 +645,20 @@ export function createLocalServiceOwners(
           )
         )
           return "refused";
+        // A member writing through their own channel. What counts is who made
+        // this link, not whom it is open to: a link its person opened to the
+        // Team still belongs to them. A record that cannot name its linking
+        // member refuses: nothing is inferred. The Team must be this link's
+        // own Team too, so no other Team's channel can reach this computer.
+        if (
+          mail.from.kind === "channel-member" &&
+          (record.memberId === undefined ||
+            record.memberId !== mail.from.memberId ||
+            mail.from.teamId !== record.scopeId ||
+            mail.reply !== undefined ||
+            mail.replyTo.length > 0)
+        )
+          return "refused";
         // The Hub asked this already. This computer decides for itself too, by
         // the choice its person saved here.
         // The notices this computer writes are named after the letter's key.

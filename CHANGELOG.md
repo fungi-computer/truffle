@@ -1,5 +1,42 @@
 # @fungi.computer/truffle
 
+## 0.35.0
+
+### Minor Changes
+
+- Changes since 0.34.19:
+
+  - fix: the review's seven on the receiving side
+  - feat(local): one answer for a channel letter, over a reconnect and a restart
+  - feat(local): a member's own channel letter becomes their own work
+  - fix(local): the link belongs to whoever made it, not to whom it is open
+  - feat(local): the outer receiver admits only the member's own channel letter
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.69.3
+  - @fungi.computer/approvals@0.10.3
+  - @fungi.computer/bird-dog@0.4.0
+  - @fungi.computer/cairn@0.1.4
+  - @fungi.computer/shiitake@0.37.0
+  - @fungi.computer/knapsack@0.7.14
+  - @fungi.computer/nacre@0.28.12
+  - @fungi.computer/session-wire@0.3.20
+  - @fungi.computer/shiitake-extensions@0.25.4
+  - @fungi.computer/carrier@0.6.1
+  - @fungi.computer/cordyceps@0.6.14
+  - @fungi.computer/graft@0.3.125
+  - @fungi.computer/mycelium@0.6.58
+  - @fungi.computer/veil@0.18.12
+  - @fungi.computer/watchdog@0.6.1
+  - @fungi.computer/zookeeper@0.2.47
+  - @fungi.computer/seam@0.3.4
+
 ## 0.34.19
 
 ### Patch Changes
